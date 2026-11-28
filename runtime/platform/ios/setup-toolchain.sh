@@ -8,6 +8,7 @@
 #
 # The layout runtime/build.py expects:
 #   SDL3/{include,lib/libSDL3.a}   zlib/{include,lib/libz.a}   spirv-cross/{include,lib/libspirv-cross-*.a}
+#   curl/{include,lib/libcurl.a}   (SceHttp: Secure Transport, Apple's TLS)
 #   ffmpeg/{include,lib/libavcodec.a,lib/libavutil.a}   (H.264, AAC and MP3 decoders: the game's movies and audio)
 set -euo pipefail
 SDL=3.4.16
@@ -16,9 +17,12 @@ SPIRV_CROSS=vulkan-sdk-1.4.363.0
 SPIRV_CROSS_SHA=f708982e88b763ef5b0394ed468fc2c3628f68cdab89f2e7a946cd628c04e721
 FFMPEG=7.1.1
 FFMPEG_SHA=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
+# libcurl 8.14.1: the last release with the Secure Transport backend (Apple's own TLS, nothing else to bundle); SceHttp (http.c) uses it
+CURL=8.14.1
+CURL_SHA=f4619a1e2474c4bbfedc88a7c2191209c8334b48fa1f4e53fd584cc12e9120dd
 ZLIB=1.3.1
 ZLIB_SHA=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
-MIN=15.0
+MIN=16.0
 ARCH=arm64
 D=${ATIV_IOS_TOOLCHAIN:-$HOME/toolchains/ativ-ios}
 SDK=${ATIV_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}
@@ -30,12 +34,13 @@ fetch() { [[ -f $2 ]] || { curl -fL --retry 5 --retry-all-errors -o "$2.part" "$
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.tar.gz" "SDL3-$SDL.tar.gz" "$SDL_SHA"
 fetch "https://github.com/KhronosGroup/SPIRV-Cross/archive/refs/tags/$SPIRV_CROSS.tar.gz" "SPIRV-Cross-$SPIRV_CROSS.tar.gz" "$SPIRV_CROSS_SHA"
 fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" "ffmpeg-$FFMPEG.tar.xz" "$FFMPEG_SHA"
+fetch "https://github.com/curl/curl/releases/download/curl-${CURL//./_}/curl-$CURL.tar.xz" "curl-$CURL.tar.xz" "$CURL_SHA"
 fetch "https://github.com/madler/zlib/releases/download/v$ZLIB/zlib-$ZLIB.tar.gz" "zlib-$ZLIB.tar.gz" "$ZLIB_SHA"
 cd "$D"
 GEN=; command -v ninja >/dev/null && GEN="-G Ninja"
 CM=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=$ARCH
     -DCMAKE_OSX_DEPLOYMENT_TARGET=$MIN -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON)
-[[ $(cat min 2>/dev/null) == "$MIN" ]] || rm -rf SDL3 zlib spirv-cross ffmpeg   # (built for another minimum iOS: again)
+[[ $(cat min 2>/dev/null) == "$MIN" ]] || rm -rf SDL3 zlib spirv-cross ffmpeg curl   # (built for another minimum iOS: again)
 
 if [[ ! -f SDL3/lib/libSDL3.a ]]; then
   echo "== SDL3 $SDL"
@@ -63,6 +68,17 @@ if [[ ! -f zlib/lib/libz.a ]]; then
     xcrun --sdk iphoneos ar rcs ../zlib/lib/libz.a ./*.o; cp zlib.h zconf.h ../zlib/include/ )
 fi
 
+if [[ ! -f curl/lib/libcurl.a ]]; then
+  echo "== libcurl $CURL (Secure Transport)"
+  rm -rf curl-src curl-build; mkdir curl-src; tar xJf "dl/curl-$CURL.tar.xz" -C curl-src --strip-components 1
+  cmake -S curl-src -B curl-build $GEN "${CM[@]}" -DCMAKE_INSTALL_PREFIX="$D/curl" \
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_USE_SECTRANSP=ON -DCURL_USE_OPENSSL=OFF \
+    -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_USE_LIBSSH=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_NGHTTP2=OFF -DCURL_DISABLE_LDAP=ON \
+    -DCURL_DISABLE_LDAPS=ON -DUSE_APPLE_IDN=OFF -DENABLE_UNIX_SOCKETS=ON -DCURL_ZLIB=ON -DZLIB_INCLUDE_DIR="$D/zlib/include" -DZLIB_LIBRARY="$D/zlib/lib/libz.a" \
+    > curl-configure.log 2>&1 || { tail -40 curl-configure.log; exit 1; }
+  cmake --build curl-build -j"$JOBS" > curl-build.log 2>&1 && cmake --install curl-build >> curl-build.log 2>&1 || { tail -60 curl-build.log; exit 1; }
+fi
+
 # FFmpeg's decoders, stamped (ffmpeg/.nativ-codecs): the build is made again when they change
 FF_CODECS="--enable-decoder=h264 --enable-decoder=aac --enable-decoder=mp3float --enable-parser=h264 --enable-parser=hevc"
 [[ "$(cat ffmpeg/.nativ-codecs 2>/dev/null)" == "$FFMPEG $FF_CODECS" ]] || rm -rf ffmpeg
@@ -85,6 +101,6 @@ cp spirv-src/LICENSE spirv-cross/share/licenses/LICENSE 2>/dev/null || true
 cp ffmpeg-src/LICENSE.md ffmpeg-src/COPYING.LGPLv2.1 ffmpeg/share/licenses/ 2>/dev/null || true
 printf 'FFmpeg %s (LGPL 2.1 or later), unmodified: https://ffmpeg.org/releases/ffmpeg-%s.tar.xz\nbuilt by runtime/platform/ios/setup-toolchain.sh with only the H.264, AAC and MP3 decoders and the H.264 and HEVC parsers enabled.\n' "$FFMPEG" "$FFMPEG" > ffmpeg/share/licenses/SOURCE.txt
 ok() { [[ -f $1 ]] && echo built || echo MISSING; }
-echo "toolchain: $D (iOS $MIN, $ARCH; SDL3 $SDL $(ok SDL3/lib/libSDL3.a); zlib $ZLIB $(ok zlib/lib/libz.a); SPIRV-Cross $SPIRV_CROSS $(ok spirv-cross/lib/libspirv-cross-c.a); FFmpeg $FFMPEG $(ok ffmpeg/lib/libavcodec.a))"
-for f in SDL3/lib/libSDL3.a zlib/lib/libz.a spirv-cross/lib/libspirv-cross-c.a ffmpeg/lib/libavcodec.a; do [[ -f $f ]] || exit 1; done
+echo "toolchain: $D (iOS $MIN, $ARCH; SDL3 $SDL $(ok SDL3/lib/libSDL3.a); zlib $ZLIB $(ok zlib/lib/libz.a); SPIRV-Cross $SPIRV_CROSS $(ok spirv-cross/lib/libspirv-cross-c.a); FFmpeg $FFMPEG $(ok ffmpeg/lib/libavcodec.a); libcurl $CURL $(ok curl/lib/libcurl.a))"
+for f in SDL3/lib/libSDL3.a curl/lib/libcurl.a zlib/lib/libz.a spirv-cross/lib/libspirv-cross-c.a ffmpeg/lib/libavcodec.a; do [[ -f $f ]] || exit 1; done
 echo "$MIN" > "$D/min"

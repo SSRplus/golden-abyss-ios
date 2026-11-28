@@ -81,7 +81,7 @@ INFO_PLIST = f"""<?xml version="1.0" encoding="UTF-8"?>
 \t</dict>
 \t<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 \t<key>LSRequiresIPhoneOS</key><true/>
-\t<key>MinimumOSVersion</key><string>15.0</string>
+\t<key>MinimumOSVersion</key><string>16.0</string>
 \t<key>UIDeviceFamily</key><array><integer>1</integer></array>
 \t<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
 \t<key>UILaunchScreen</key><dict/>

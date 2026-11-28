@@ -48,7 +48,7 @@ export ATIV_IOS_TOOLCHAIN="$HOME/toolchains/ativ-ios"
 
 ### The libraries in `ATIV_IOS_TOOLCHAIN`
 
-Four static libraries, built once for `arm64-apple-ios15.0` with the same compiler. The layout `build.py` expects
+Four static libraries, built once for `arm64-apple-ios16.0` with the same compiler. The layout `build.py` expects
 is the name of each project as its own directory, with `include/` and `lib/` inside:
 
 ```
@@ -61,7 +61,7 @@ toolchain/
 
 The CMake flags are the macOS ones in `runtime/platform/macos/setup-toolchain.sh` with the target changed to
 iOS, i.e. `-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64
--DCMAKE_OSX_DEPLOYMENT_TARGET=15.0` in place of `CMAKE_OSX_DEPLOYMENT_TARGET` alone.
+-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0` in place of `CMAKE_OSX_DEPLOYMENT_TARGET` alone.
 
 FFmpeg is what plays the game's movies: without it the runtime builds and the game runs, but its cutscene videos
 fail to start. Its iOS build is the macOS one with `--enable-cross-compile --target-os=darwin --arch=arm64

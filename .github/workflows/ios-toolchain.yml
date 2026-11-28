@@ -30,7 +30,7 @@ jobs:
           command -v ninja >/dev/null || brew install ninja >/dev/null 2>&1 || true
           echo "xcode: $(xcodebuild -version | tr '\n' ' ')"; echo "sdk: $(xcrun --sdk iphoneos --show-sdk-path)"
           bash runtime/platform/ios/setup-toolchain.sh
-          rm -rf "$ATIV_IOS_TOOLCHAIN"/{dl,sdl-src,sdl-build,spirv-src,spirv-build,zlib-src,ffmpeg-src}
+          rm -rf "$ATIV_IOS_TOOLCHAIN"/{dl,sdl-src,sdl-build,spirv-src,spirv-build,zlib-src,ffmpeg-src,curl-src,curl-build}
           du -sh "$ATIV_IOS_TOOLCHAIN"/*
       - name: logs of a failed run
         if: failure()

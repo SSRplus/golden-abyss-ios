@@ -194,7 +194,7 @@ def main(argv):
         if not os.path.isfile(CC): die(f"no clang in {TC}")
         if not os.path.isdir(SDK): die(f"no iPhoneOS SDK at {SDK}")
         # ATIV_IOS_LD=apple: Xcode's own linker (a Mac, a GitHub macos runner) instead of ld64.lld
-        iosflags = ["--target=arm64-apple-ios15.0", "-isysroot", SDK, "-miphoneos-version-min=15.0"] + ([] if ENV.get("ATIV_IOS_LD") == "apple" else ["-fuse-ld=lld"]) + [
+        iosflags = ["--target=arm64-apple-ios16.0", "-isysroot", SDK, "-miphoneos-version-min=16.0"] + ([] if ENV.get("ATIV_IOS_LD") == "apple" else ["-fuse-ld=lld"]) + [
                     "-F", os.path.join(SDK, "System", "Library", "SubFrameworks"),
                     "-F", os.path.join(SDK, "System", "Library", "PrivateFrameworks"),
                     "-I", os.path.join(IT, "zlib", "include"),
@@ -369,6 +369,8 @@ def main(argv):
         AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(WT, "ffmpeg", "include"), os.path.join(WT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(WT, "ffmpeg", "lib", "libavutil.a"), "-lole32", "-luser32", "-lbcrypt"]
     # libcurl: SceHttp (http.c) -- a game's HTTPS to its own (or a community) server; without it the HTTP calls stay stubs
     CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and not IOS and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows)
+    if IOS: CURL = ["-DRECOMP_CURL", "-I" + os.path.join(IT, "curl", "include"), os.path.join(IT, "curl", "lib", "libcurl.a"),
+                    "-framework", "Security", "-framework", "CoreFoundation", "-framework", "SystemConfiguration"]   # (the toolchain's static libcurl, Apple's own TLS: SceHttp works as on the other platforms)
     if MT: CURL = ["-DRECOMP_CURL", "-lcurl"]   # (macOS's own libcurl, its headers in the SDK)
     LIBS = ["-lm", "-lpthread", os.path.join(LT, "zlib", "lib", "libz.a") if LT else "-lz", "-ldl"]
     if IOS: LIBS = ["-lm", "-lpthread", os.path.join(IT, "zlib", "lib", "libz.a")]

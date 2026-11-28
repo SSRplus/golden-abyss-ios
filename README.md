@@ -43,7 +43,7 @@ Once those are in place:
 .\.venv\Scripts\python.exe pipeline\vitarecomp.py firmware PSP2UPDAT.PUP
 .\.venv\Scripts\python.exe pipeline\vitarecomp.py add <copy of ux0:app\PCSA00029>
 
-# the app: arm64, iOS 15 minimum
+# the app: arm64, iOS 16 minimum
 $env:TARGET = 'ios'
 $env:ATIV_IOS_TOOLCHAIN = 'D:\work\ios\toolchain'   # SDL3, zlib, SPIRV-Cross, FFmpeg built for iOS
 $env:ATIV_IOS_SDK = '<iPhoneOS SDK>'
