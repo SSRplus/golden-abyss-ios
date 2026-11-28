@@ -1,7 +1,7 @@
 """
 Package a Golden Abyss for iOS build into an unsigned .ipa.
 
-  python pack-ios.py <title> [--app-name Name] [--smoke]
+  python pack-ios.py <title> [--app-name Name] [--display-name Name] [--bundle-id id] [--icon png] [--smoke]
 
 Builds <out>/GoldenAbyss.app from a recompiled title and zips Payload/GoldenAbyss.app with the unix permissions
 iOS expects (the executable 0755, everything else 0644). The bundle carries the game data, the runtime's images
@@ -45,7 +45,9 @@ BUNDLE_ID = "net.nikolan.goldenabyss" + (".smoke" if SMOKE else "")
 if NAME != "GoldenAbyss" + ("-smoke" if SMOKE else ""):
     # a test build (--app-name) gets its own identifier, so it installs beside the real app instead of replacing it
     BUNDLE_ID += "." + re.sub(r"[^a-z0-9]+", "-", NAME.lower()).strip("-")
-DISPLAY_NAME = "Golden Abyss"
+DISPLAY_NAME = sys.argv[sys.argv.index("--display-name") + 1] if "--display-name" in sys.argv else "Golden Abyss"
+if "--bundle-id" in sys.argv:
+    BUNDLE_ID = sys.argv[sys.argv.index("--bundle-id") + 1]
 EXE = "game_host"
 
 # the names icons.py writes; iOS looks them up by point size and picks the file for the screen
@@ -161,7 +163,10 @@ def main():
         print("  smoke: no game data, the runtime boots and logs what it misses")
     else:
         print(f"  app0 -> data/app0 ({sum(os.path.getsize(os.path.join(a, f)) for a, _, fs in os.walk(app0) for f in fs) / 1e9:.2f} GB)")
-        run("robocopy", app0, os.path.join(DATA, "app0"), "/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:1", "/W:1")
+        if os.name == "nt":
+            run("robocopy", app0, os.path.join(DATA, "app0"), "/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:1", "/W:1")
+        else:   # a Mac or a CI runner: a plain copy (symlinks kept as they are)
+            shutil.copytree(app0, os.path.join(DATA, "app0"), symlinks=True, dirs_exist_ok=True)
 
     ipa = os.path.join(DIST, NAME + "-unsigned.ipa")
     print(f"  zipping {ipa}")

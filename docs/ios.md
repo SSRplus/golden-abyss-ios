@@ -136,6 +136,20 @@ in `runtime/platform/ios/AppIcon/`, made from `AppIcon.svg` by `runtime/platform
 
 Both write `AppIcon/*.png`; those are committed, so packing needs no browser and no drawing tool at hand.
 
+## Building in GitHub Actions (no PC)
+
+`.github/workflows/build-ipa.yml` does sections 2 to 5 on a GitHub Mac runner: **Actions > build-ipa > Run workflow**, with
+
+- `game_url`: a direct link to a zip (or a `.pkg`). The zip is unpacked and searched at any depth for the `.pkg`, its
+  `work.bin` licence and Sony's `PSP2UPDAT.PUP` / `PSVUPDAT.PUP` (`dev/ci/find_inputs.py`); a game folder copied off a
+  Vita works too.
+- `firmware_url`, `update_url`: optional, when the zip has no firmware or you have the update apart.
+- The same links can be kept as the secrets `GAME_URL`, `FIRMWARE_URL`, `UPDATE_URL` (a field left empty uses its secret).
+
+The runner builds SDL3, zlib, SPIRV-Cross and FFmpeg for iOS once (`runtime/platform/ios/setup-toolchain.sh`, cached),
+links with Xcode's own linker (`ATIV_IOS_LD=apple`), and uploads `dist/<name>-unsigned.ipa` as the run's artifact. The
+ipa carries the game's data: keep the repository private, or the artifact's lifetime short, and never publish it.
+
 ## 6. On the phone
 
 The ipa is unsigned. Any of these gets it running:

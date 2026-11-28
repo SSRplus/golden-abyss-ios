@@ -193,13 +193,16 @@ def main(argv):
         CXX = os.path.join(TC, "clang++.exe" if HOSTED_WINDOWS else "clang++")
         if not os.path.isfile(CC): die(f"no clang in {TC}")
         if not os.path.isdir(SDK): die(f"no iPhoneOS SDK at {SDK}")
-        iosflags = ["--target=arm64-apple-ios15.0", "-isysroot", SDK, "-miphoneos-version-min=15.0", "-fuse-ld=lld",
+        # ATIV_IOS_LD=apple: Xcode's own linker (a Mac, a GitHub macos runner) instead of ld64.lld
+        iosflags = ["--target=arm64-apple-ios15.0", "-isysroot", SDK, "-miphoneos-version-min=15.0"] + ([] if ENV.get("ATIV_IOS_LD") == "apple" else ["-fuse-ld=lld"]) + [
                     "-F", os.path.join(SDK, "System", "Library", "SubFrameworks"),
                     "-F", os.path.join(SDK, "System", "Library", "PrivateFrameworks"),
                     "-I", os.path.join(IT, "zlib", "include"),
                     # the SDK's libc++ is built for a newer clang and expects these two predefined (Apple silicon's
                     # cache lines); clang 19 does not define them, and <mutex> reaches them from any C++ file
                     "-D__GCC_DESTRUCTIVE_SIZE=128", "-D__GCC_CONSTRUCTIVE_SIZE=64"]
+        # (Xcode's clang ships compiler-rt: ios_shims.m then leaves its own availability builtins out)
+        if ENV.get("ATIV_IOS_LD") == "apple": iosflags.append("-DATIV_APPLE_TOOLCHAIN=1")
         FLAGS += iosflags
         # platform_posix.c is the same OS layer macOS and Linux use; ios_shims.m is the compiler-rt the toolchain lacks
         # (the chrome: UIKit's own eye, top pull and toasts -- built for iOS alone, nothing on a desktop)

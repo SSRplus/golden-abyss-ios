@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <limits.h>
 
+#ifndef ATIV_APPLE_TOOLCHAIN   /* Xcode's own compiler-rt has these builtins */
 static int32_t nativ_version_at_least(uint32_t major, uint32_t minor, uint32_t subminor)
 {
     NSOperatingSystemVersion v;
@@ -36,6 +37,7 @@ int32_t __isPlatformOrVariantPlatformVersionAtLeast(uint32_t platform, uint32_t 
     (void)variant_platform;
     return nativ_version_at_least(major, minor, subminor);
 }
+#endif
 
 /* The app's Documents folder (with a trailing slash): the one place the Files app lets a player see and change
  * anything -- session.log, env.txt, fs/. SDL_GetPrefPath puts its folder in Library/Application Support, which
