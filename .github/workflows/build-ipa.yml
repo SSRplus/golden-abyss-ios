@@ -105,11 +105,23 @@ jobs:
           bash runtime/platform/ios/setup-toolchain.sh
           rm -rf "$ATIV_IOS_TOOLCHAIN"/{dl,sdl-src,sdl-build,spirv-src,spirv-build,zlib-src,ffmpeg-src}   # (sources and objects: not cached)
 
+      - name: aria2 (fast multi-connection download)
+        run: brew install aria2 >/dev/null 2>&1 || true; aria2c --version | head -1
+
       - name: download the game
         run: |
-          bash dev/ci/fetch.sh "$GAME_URL" "$RUNNER_TEMP/dl"
-          [[ -z $UPDATE_URL ]]   || bash dev/ci/fetch.sh "$UPDATE_URL" "$RUNNER_TEMP/dl/update"
-          [[ -z $FIRMWARE_URL ]] || bash dev/ci/fetch.sh "$FIRMWARE_URL" "$RUNNER_TEMP/dl/firmware"
+          brew install aria2 >/dev/null 2>&1 || true
+          dl() {
+            local f="$RUNNER_TEMP/$(basename "$2").part"
+            aria2c -x16 -s16 -k1M --file-allocation=none --allow-overwrite=true --max-tries=5 \
+              --user-agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" \
+              -d "$RUNNER_TEMP" -o "$(basename "$f")" "$1"
+            bash dev/ci/fetch.sh "file://$f" "$2"
+            rm -f "$f"
+          }
+          dl "$GAME_URL" "$RUNNER_TEMP/dl"
+          [[ -z $UPDATE_URL ]]   || dl "$UPDATE_URL" "$RUNNER_TEMP/dl/update"
+          [[ -z $FIRMWARE_URL ]] || dl "$FIRMWARE_URL" "$RUNNER_TEMP/dl/firmware"
 
       - name: what the download holds
         run: python -I dev/ci/find_inputs.py "$RUNNER_TEMP/dl" --json "$RUNNER_TEMP/inputs.json"
