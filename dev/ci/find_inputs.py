@@ -50,7 +50,8 @@ def unpack(path):
 
 def walk(root):
     for d, dirs, files in os.walk(root, followlinks=True):
-        yield d, dirs, files
+        dirs[:] = [x for x in dirs if x != "__MACOSX"]   # (a Mac's zip adds ._ copies of every file there)
+        yield d, dirs, [f for f in files if not f.startswith("._")]
 
 
 def find(root, nested=True):
@@ -74,10 +75,11 @@ def find(root, nested=True):
                 out["firmware"].append(p)
         if "eboot.bin" in low and os.path.isfile(os.path.join(d, "sce_sys", "param.sfo")):
             out["game_folder"].append(d)
-    # PSP2UPDAT.PUP first: it is the file name Sony's own page serves
+    # 
     for k in out:
         out[k].sort()
-    out["firmware"].sort(key=lambda p: (os.path.basename(p).lower() != "psp2updat.pup", p))
+    # PSVUPDAT.PUP first: the full update. A PSP2UPDAT.PUP beside it can be the small recovery one, with no libgxm in it
+    out["firmware"].sort(key=lambda p: (os.path.basename(p).lower() != "psvupdat.pup", p))
     return out
 
 

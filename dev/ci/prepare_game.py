@@ -20,7 +20,10 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 VR = [sys.executable, os.path.join(ROOT, "pipeline", "vitarecomp.py")]
-DUMP = os.environ.get("ATIV_DUMP") or os.path.join(ROOT, "dump")
+# one library for every stage: firmware, decrypted games, the recompiled code. (Without this the first command to run, before dump/
+# exists, uses the user library folder and the next ones dump/: the firmware is then not where the game's import looks.)
+DUMP = os.environ.setdefault("ATIV_DUMP", os.path.join(ROOT, "dump"))
+os.makedirs(DUMP, exist_ok=True)
 
 
 def say(*a):
@@ -61,7 +64,7 @@ def main(argv):
         sys.exit("no firmware: put PSP2UPDAT.PUP (or PSVUPDAT.PUP) in the zip, or give a firmware link")
 
     # 2. what the scan sees; the licences it finds are kept for the adds below
-    rows_file = os.path.join(ROOT, "dump", "scan.tsv")
+    rows_file = os.path.join(DUMP, "scan.tsv")
     os.makedirs(os.path.dirname(rows_file), exist_ok=True)
     vr("scan", folder, "--import-licences", "--out", rows_file)
     cols = "kind form title_id version status licence name path licence_file content_id note".split()

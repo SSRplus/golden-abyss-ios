@@ -70,6 +70,7 @@ jobs:
       ATIV_IOS_TC: /usr/bin
       ATIV_IOS_LD: apple
       TARGET: ios
+      ATIV_DUMP: ${{ github.workspace }}/dump   # (firmware, decrypted game, recompiled code: one library for every step)
       PYTHONUNBUFFERED: "1"
     steps:
       - name: links
