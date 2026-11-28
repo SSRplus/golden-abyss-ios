@@ -45,7 +45,7 @@ on:
       runner:
         description: Runner label (a Mac with Xcode)
         required: false
-        default: macos-15
+        default: macos-26
         type: string
       retention_days:
         description: Days the ipa stays downloadable
@@ -60,7 +60,7 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 360
     env:
       GAME_URL: ${{ inputs.game_url || secrets.GAME_URL }}
