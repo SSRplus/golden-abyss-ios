@@ -624,10 +624,18 @@ static void cfg_picker_dismiss(void) {
 
 static const char *const cfg_tab_names[5] = { "Display", "Performance", "Game", "Controls", "Help" };
 
+/* iOS 26's glass material, looked up at run time (the SDK a build uses may be older than iOS 26: no UIGlassEffect symbol then) */
+static UIVisualEffect *chrome_glass_effect(UIVisualEffect *fallback) {
+	Class glass = NSClassFromString(@"UIGlassEffect");
+	if (!glass) return fallback;
+	id e = [glass performSelector:NSSelectorFromString(@"effectWithStyle:") withObject:nil];
+	return e ? (UIVisualEffect *)e : fallback;
+}
+
 /* the frosted material every native card wears, one helper (the host keeps it, it never takes a touch) */
 static UIVisualEffectView *blur_fill(UIView *host, UIBlurEffectStyle st) {
 	UIVisualEffect *effect = [UIBlurEffect effectWithStyle:st];
-	if (@available(iOS 26.0, *)) effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+	effect = chrome_glass_effect(effect);
 	UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:UIAccessibilityIsReduceTransparencyEnabled() ? nil : effect];
 	if (UIAccessibilityIsReduceTransparencyEnabled()) v.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
 	host.layer.cornerCurve = kCACornerCurveContinuous;
@@ -643,7 +651,7 @@ static void chrome_refresh_materials(UIView *host) {
     if ([host isKindOfClass:[UIVisualEffectView class]] && host.tag == 9046) {
         UIVisualEffectView *view = (UIVisualEffectView *)host;
         UIVisualEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
-        if (@available(iOS 26.0, *)) effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+        effect = chrome_glass_effect(effect);
         view.effect = UIAccessibilityIsReduceTransparencyEnabled() ? nil : effect;
         view.backgroundColor = UIAccessibilityIsReduceTransparencyEnabled() ? [UIColor secondarySystemGroupedBackgroundColor] : [UIColor clearColor];
     }
