@@ -1,1 +1,11 @@
-
+# GOD EATER 2 RAGE BURST (PCSE00789, US). UNVERIFIED: no hooks yet, no test input, no game addresses.
+# The hooks of PCSB00875 (EU) are not used here: their addresses and sha256 belong to the EU build.
+AUTO_GENERATED = "pack-init"
+NAME = "GOD EATER 2 RAGE BURST"
+REGION = "US"
+ELF = "eboot.bin.elf"
+MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
+LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
+RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60,120"
+TEST_FRAMES = 600
+# note: shipped in sce_module/ but not loaded: libult (add to MODULES if the run stubs their imports)
