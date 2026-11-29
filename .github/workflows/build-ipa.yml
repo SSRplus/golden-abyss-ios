@@ -47,13 +47,18 @@ on:
         required: false
         default: macos-26
         type: string
+      release:
+        description: Publish the ipa as a GitHub release (a file over 2 GB is split in parts; join them with cat). Keep the repository private
+        required: false
+        default: true
+        type: boolean
       retention_days:
         description: Days the ipa stays downloadable
         required: false
         default: "3"
         type: string
 permissions:
-  contents: read
+  contents: write   # (the release the ipa is published to)
 concurrency:
   group: build-ipa-${{ github.ref }}
   cancel-in-progress: false
@@ -174,6 +179,25 @@ jobs:
           compression-level: 0
           retention-days: ${{ inputs.retention_days || 3 }}
           if-no-files-found: error
+
+      - name: release
+        if: ${{ inputs.release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA: ${{ steps.pack.outputs.ipa }}
+          TITLE: ${{ steps.game.outputs.title }}
+        run: |
+          # a release asset is limited to 2 GiB: a bigger ipa goes up in parts of 1.9 GB (cat <name>.ipa.part* > <name>.ipa)
+          tag="ipa-${TITLE}-${GITHUB_RUN_NUMBER}"
+          dir="$RUNNER_TEMP/rel"; mkdir -p "$dir"; name=$(basename "$IPA")
+          if (( $(stat -f %z "$IPA") > 2000000000 )); then
+            split -b 1900m -a 2 "$IPA" "$dir/$name.part"
+            note="Over 2 GB, so in parts. Join them: cat $name.part* > $name"
+          else
+            cp "$IPA" "$dir/$name"; note="Unsigned ipa: sign it with Sideloadly, AltStore or TrollStore."
+          fi
+          gh release create "$tag" "$dir"/* --prerelease --title "$TITLE ipa (run $GITHUB_RUN_NUMBER)" --notes "$note This holds the game's files from your own copy: keep the repository private."
+          echo "release: $tag" >> "$GITHUB_STEP_SUMMARY"
 
       - name: logs of a failed run
         if: failure()
