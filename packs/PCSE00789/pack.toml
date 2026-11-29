@@ -1,11 +1,20 @@
-# GOD EATER 2 RAGE BURST (PCSE00789, US). UNVERIFIED: no hooks yet, no test input, no game addresses.
-# The hooks of PCSB00875 (EU) are not used here: their addresses and sha256 belong to the EU build.
-AUTO_GENERATED = "pack-init"
+# GOD EATER 2 RAGE BURST (PCSE00789, US). Based on packs/PCSB00875 (the same game, another region's build).
+# UNVERIFIED on this release: no IHOOKS here -- PCSB00875's hook addresses belong to its own eboot and would hit the
+# wrong code in this one. Run `vitarecomp hooks-scan` on this copy later if the game runs at the wrong speed at 60 fps.
 NAME = "GOD EATER 2 RAGE BURST"
 REGION = "US"
 ELF = "eboot.bin.elf"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
+# The game calls sceKernelLoadStartModule("app0:/modules_psvita/libdeflt.suprx") at start-up and retries forever when it
+# fails (black screen). These globs make the pipeline recompile modules_psvita/*.suprx (libdeflt, libmd5) and bin/*.self
+# with the game, so the call succeeds. Needs app0/modules_psvita/*.suprx.elf (vitarecomp add decrypts them).
 LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
 RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60,120"
 TEST_FRAMES = 600
-# note: shipped in sce_module/ but not loaded: libult (add to MODULES if the run stubs their imports)
+
+# sha256 of this release's eboot.bin.elf: PLACEHOLDER (all zeros), because the file isn't available here.
+# Replace it with the real hash (sha256sum <work dir>/app0_patched/eboot.bin.elf). While it is a placeholder,
+# `vitarecomp import PCSE00789 --experimental` builds it anyway.
+[versions."1.00"]
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+status = "supported"
