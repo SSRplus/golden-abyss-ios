@@ -919,9 +919,18 @@ static void h_net_internal_ioctl(Cpu *c) { if (A1 == 0xc02450cau && A2) plat_ran
 /* sceNetHtonll / sceNetNtohll(u64): the 64-bit swap, in r0:r1 (np_matching2 reads a room's password slot mask and a
  * member's join date with it: the stub's error code as the mask made every slot private, so no room could be joined) */
 static void h_net_swap64(Cpu *c) { const uint32_t lo = c->r[0], hi = c->r[1]; c->r[0] = __builtin_bswap32(hi); c->r[1] = __builtin_bswap32(lo); }
+/* sceNetGetMacAddress(SceNetEtherAddr *addr, flags) / sceNetAdhocctlGetEtherAddr(addr): this console's MAC, a locally administered one
+ * (the ETHER_ADDR of sceNetCtlInetGetInfo's). GOD EATER 2 RAGE BURST's net.self asserts "result >= SCE_OK" on both (network.cpp:519) and
+ * stops at boot when they answer the stub's family error (2026-11-30) */
+static void h_net_mac(Cpu *c) {
+	static const uint8_t mac[6] = { 0x02, 0x41, 0x54, 0x49, 0x56, 0x01 };
+	if (A0) memcpy(G(A0), mac, 6);
+	RET(0);
+}
 const HleEntry hle_net[] = {
 	{"SceNetInternal_689B9D7D", h_net_random32}, {"SceNetInternal_333F9CB3", h_net_internal_ioctl},
 	{"sceNetHtonll", h_net_swap64}, {"sceNetNtohll", h_net_swap64},
+	{"sceNetGetMacAddress", h_net_mac}, {"sceNetAdhocctlGetEtherAddr", h_net_mac},
 	{"sceNetInit", h_net_init}, {"sceNetTerm", h_net_term}, {"sceNetErrnoLoc", h_net_errno_loc},
 	{"sceNetSocket", h_net_socket}, {"sceNetSocketClose", h_net_close}, {"sceNetBind", h_net_bind}, {"sceNetConnect", h_net_connect},
 	{"sceNetListen", h_net_listen}, {"sceNetAccept", h_net_accept}, {"sceNetSend", h_net_send}, {"sceNetSendto", h_net_sendto},
