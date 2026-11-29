@@ -48,7 +48,7 @@ on:
         default: macos-26
         type: string
       release:
-        description: Publish the ipa as a GitHub release (a file over 2 GB is split in parts; join them with cat). Keep the repository private
+        description: Publish the ipa as a GitHub release (a file over 2 GB is split in parts .001, .002 (open the first with 7z x, or cat)). Keep the repository private
         required: false
         default: true
         type: boolean
@@ -187,12 +187,21 @@ jobs:
           IPA: ${{ steps.pack.outputs.ipa }}
           TITLE: ${{ steps.game.outputs.title }}
         run: |
-          # a release asset is limited to 2 GiB: a bigger ipa goes up in parts of 1.9 GB (cat <name>.ipa.part* > <name>.ipa)
+          # a release asset is limited to 2 GiB: a bigger ipa goes up in parts of 1.9 GB (<name>.ipa.001, .002 ...: 7z x on the first, or cat)
           tag="ipa-${TITLE}-${GITHUB_RUN_NUMBER}"
           dir="$RUNNER_TEMP/rel"; mkdir -p "$dir"; name=$(basename "$IPA")
           if (( $(stat -f %z "$IPA") > 2000000000 )); then
-            split -b 1900m -a 2 "$IPA" "$dir/$name.part"
-            note="Over 2 GB, so in parts. Join them: cat $name.part* > $name"
+            python3 - "$IPA" "$dir/$name" <<'PY'
+          import sys
+          src, out = sys.argv[1:3]
+          with open(src, "rb") as f:
+              n = 1
+              while True:
+                  b = f.read(1900 * 1024 * 1024)
+                  if not b: break
+                  open("%s.%03d" % (out, n), "wb").write(b); n += 1
+          PY
+            note="Over 2 GB, so in parts ($name.001, .002 ...). Put them in one folder and open the .001 with 7-Zip (7z x $name.001), or join them: cat $name.0* > $name"
           else
             cp "$IPA" "$dir/$name"; note="Unsigned ipa: sign it with Sideloadly, AltStore or TrollStore."
           fi
