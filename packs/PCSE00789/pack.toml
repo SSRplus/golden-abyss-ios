@@ -12,9 +12,7 @@ LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
 RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60,120"
 TEST_FRAMES = 600
 
-# sha256 of this release's eboot.bin.elf: PLACEHOLDER (all zeros), because the file isn't available here.
-# Replace it with the real hash (sha256sum <work dir>/app0_patched/eboot.bin.elf). While it is a placeholder,
-# `vitarecomp import PCSE00789 --experimental` builds it anyway.
+# sha256 of eboot.bin.elf: measured from the eboot.bin in the owner's copy (PFS + SELF decrypted, SELF digest verified).
 [versions."1.00"]
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+sha256 = "a324fa69eb2d0bb408bada95347be643922772a7ec9a9122f4dac08a746aa070"
 status = "supported"
