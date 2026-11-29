@@ -561,11 +561,12 @@ void recomp_call_external(Cpu *c, uint32_t addr) {
 		static int zero = -1; if (zero < 0) zero = getenv("RECOMP_STUB_ZERO") != 0;
 		/* the families' set-up and tear-down calls still succeed: Shovel Knight asserts on sceNpInit's
 		 * result ("if(!(ret == 0))") and stops at boot; it is the operational calls (state queries,
-		 * requests, matching, scores) whose fake success left games waiting */
+		 * requests, matching, scores) whose fake success left games waiting. "TitleId": sceNpWebApiSetNpTitleId (GOD EATER 2
+		 * RAGE BURST asserts "result >= 0" on it in src/net/network.cpp and stops at boot, 2026-11-30) */
 		size_t nl = strlen(name);
 		int setup = (nl >= 4 && !strcmp(name + nl - 4, "Init")) || (nl >= 10 && !strcmp(name + nl - 10, "Initialize")) || (nl >= 4 && !strcmp(name + nl - 4, "Term"))
 		         || (nl >= 9 && !strcmp(name + nl - 9, "Terminate")) || (nl >= 8 && !strcmp(name + nl - 8, "Shutdown")) || (nl >= 8 && !strcmp(name + nl - 8, "Finalize"))
-		         || strstr(name, "Callback") || strstr(name, "RegisterHandler") || strstr(name, "InitWithParam") || strstr(name, "SetParam") || strstr(name, "Create") || strstr(name, "Delete") || strstr(name, "Destroy") || strstr(name, "Abort");
+		         || strstr(name, "Callback") || strstr(name, "RegisterHandler") || strstr(name, "InitWithParam") || strstr(name, "SetParam") || strstr(name, "TitleId") || strstr(name, "Create") || strstr(name, "Delete") || strstr(name, "Destroy") || strstr(name, "Abort");
 		if (!zero && !setup) for (int i = 0; stub_errs[i].prefix; i++) if (!strncmp(name, stub_errs[i].prefix, strlen(stub_errs[i].prefix))) { stub_ret = stub_errs[i].err; break; }
 		/* said once per import, because a game feature that quietly does nothing (a ragdoll that freezes, a door that never opens, a silent gun) is usually one of these; counted in gaps.json */
 		int seen = 0;
