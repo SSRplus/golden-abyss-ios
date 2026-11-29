@@ -1031,19 +1031,33 @@ static void ios_bootstrap(int *argc, char ***argv) {
 	 * only when the game's sceKernelLoadStartModule asks for it */
 	snprintf(p, sizeof p, "%s/loadmodules.txt", data);
 	if ((f = fopen(p, "r"))) {
-		static char lm[PATH_MAX * 8]; lm[0] = 0;
+		/* grown as needed: a game with many on-demand modules (GOD EATER 2 RAGE BURST: 54, ~180 bytes each) overflowed
+		 * the fixed PATH_MAX*8 buffer this had, silently dropping the last entries (modules_psvita/libdeflt.suprx):
+		 * the game retried the load forever on a black screen */
+		size_t cap = 16384, len = 0;
+		char *lm = malloc(cap);
 		char line[512];
-		while (fgets(line, sizeof line, f)) {
+		if (lm) lm[0] = 0;
+		while (lm && fgets(line, sizeof line, f)) {
 			line[strcspn(line, "\r\n")] = 0;
 			char *eq = strchr(line, '=');
 			if (!eq || eq == line || !eq[1]) continue;
 			*eq = 0;
 			char one[PATH_MAX + 512];
-			snprintf(one, sizeof one, "%s%s=%s/%s.img", lm[0] ? ";" : "", line, data, eq + 1);
-			if (strlen(lm) + strlen(one) < sizeof lm) strcat(lm, one);
+			int n = snprintf(one, sizeof one, "%s%s=%s/%s.img", len ? ";" : "", line, data, eq + 1);
+			if (n < 0 || (size_t)n >= sizeof one) { fprintf(stderr, "loadmodules: entry too long, skipped: %s\n", line); continue; }
+			if (len + (size_t)n + 1 > cap) {
+				while (len + (size_t)n + 1 > cap) cap *= 2;
+				char *g = realloc(lm, cap);
+				if (!g) { fprintf(stderr, "loadmodules: out of memory\n"); break; }
+				lm = g;
+			}
+			memcpy(lm + len, one, (size_t)n + 1);
+			len += (size_t)n;
 		}
 		fclose(f);
-		if (lm[0]) setenv("RECOMP_LOAD_MODULES", lm, 0);
+		if (lm && lm[0]) { setenv("RECOMP_LOAD_MODULES", lm, 0); fprintf(stderr, "loadmodules: %zu bytes of entries\n", len); }
+		free(lm);   /* (setenv copies) */
 	}
 	/* the pack's shader recipes, when the bundle carries them */
 	snprintf(p, sizeof p, "%s/shaders.txt", data);
