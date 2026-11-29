@@ -352,6 +352,11 @@ const HleEntry hle_np_offline[] = {
 	{"sceNpRegisterServiceStateCallback", h_np_register_state}, {"sceNpUnregisterServiceStateCallback", h_np_unregister_state},
 	{"sceNpCheckCallback", h_np_offline_check_callback},
 	{"sceNpCmpNpId", h_np_cmp_np_id}, {"sceNpCmpOnlineId", h_np_cmp_online_id}, {"sceNpCmpNpIdInOrder", h_np_cmp_np_id_in_order},
+	/* the account itself is there while signed out (nativ-SP np.c, MC-01): a Vita has its PSN account registered whether or not it is
+	 * signed in, and the manager answers from it. Offline these fell to the catch-all's 0x80550002, which a title's network
+	 * layer (GOD EATER 2 RAGE BURST's src/net/network.cpp asserts on its results) reads as a failure. The same handlers as online's table below */
+	{"sceNpManagerGetNpId", h_np_get_np_id}, {"sceNpManagerGetOnlineId", h_np_get_online_id}, {"sceNpManagerGetAccountRegion", h_np_region},
+	{"sceNpManagerGetContentRatingFlag", h_np_rating}, {"sceNpManagerGetChatRestrictionFlag", h_np_chat_restriction},
 	{0, 0},
 };
 
