@@ -566,7 +566,8 @@ void recomp_call_external(Cpu *c, uint32_t addr) {
 		size_t nl = strlen(name);
 		int setup = (nl >= 4 && !strcmp(name + nl - 4, "Init")) || (nl >= 10 && !strcmp(name + nl - 10, "Initialize")) || (nl >= 4 && !strcmp(name + nl - 4, "Term"))
 		         || (nl >= 9 && !strcmp(name + nl - 9, "Terminate")) || (nl >= 8 && !strcmp(name + nl - 8, "Shutdown")) || (nl >= 8 && !strcmp(name + nl - 8, "Finalize"))
-		         || strstr(name, "Callback") || strstr(name, "RegisterHandler") || strstr(name, "InitWithParam") || strstr(name, "SetParam") || strstr(name, "TitleId") || strstr(name, "Create") || strstr(name, "Delete") || strstr(name, "Destroy") || strstr(name, "Abort");
+		         || strstr(name, "Callback") || strstr(name, "RegisterHandler") || strstr(name, "InitWithParam") || strstr(name, "SetParam") || strstr(name, "TitleId") || (strstr(name, "egister") && nl >= 7 && !strcmp(name + nl - 7, "Handler")) || strstr(name, "Create") || strstr(name, "Delete") || strstr(name, "Destroy") || strstr(name, "Abort");
+		if (nl >= 15 && !strcmp(name + nl - 15, "DialogGetStatus")) setup = 1;   /* a dialog the host never opens is status NONE (0), as nativ-SP: the family error read as "still running" (Soul Sacrifice Delta never opened its save dialog) */
 		if (!zero && !setup) for (int i = 0; stub_errs[i].prefix; i++) if (!strncmp(name, stub_errs[i].prefix, strlen(stub_errs[i].prefix))) { stub_ret = stub_errs[i].err; break; }
 		/* said once per import, because a game feature that quietly does nothing (a ragdoll that freezes, a door that never opens, a silent gun) is usually one of these; counted in gaps.json */
 		int seen = 0;
