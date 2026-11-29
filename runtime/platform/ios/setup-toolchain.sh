@@ -7,7 +7,7 @@
 #   setup-toolchain.sh            into $ATIV_IOS_TOOLCHAIN (default ~/toolchains/ativ-ios)
 #
 # The layout runtime/build.py expects:
-#   SDL3/{include,lib/libSDL3.a}   zlib/{include,lib/libz.a}   spirv-cross/{include,lib/libspirv-cross-*.a}
+#   SDL3/{include,lib/libSDL3.a} (with the SDL_METAL_* exports of sdl-metal-interop.m.inc)   zlib/{include,lib/libz.a}   spirv-cross/{include,lib/libspirv-cross-*.a}
 #   curl/{include,lib/libcurl.a}   (SceHttp: Secure Transport, Apple's TLS)
 #   ffmpeg/{include,lib/libavcodec.a,lib/libavutil.a}   (H.264, AAC and MP3 decoders: the game's movies and audio)
 set -euo pipefail
@@ -24,6 +24,7 @@ ZLIB=1.3.1
 ZLIB_SHA=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 MIN=16.0
 ARCH=arm64
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 D=${ATIV_IOS_TOOLCHAIN:-$HOME/toolchains/ativ-ios}
 SDK=${ATIV_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}
 [[ -d $SDK ]] || { echo "no iPhoneOS SDK at $SDK"; exit 1; }
@@ -45,6 +46,7 @@ CM=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphon
 if [[ ! -f SDL3/lib/libSDL3.a ]]; then
   echo "== SDL3 $SDL"
   rm -rf sdl-src sdl-build; mkdir sdl-src; tar xzf "dl/SDL3-$SDL.tar.gz" -C sdl-src --strip-components 1
+  cat "$HERE/sdl-metal-interop.m.inc" >> sdl-src/src/gpu/metal/SDL_gpu_metal.m   # (the SDL_METAL_* exports gfx_metalfx.m links)
   cmake -S sdl-src -B sdl-build $GEN "${CM[@]}" -DCMAKE_INSTALL_PREFIX="$D/SDL3" \
     -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF > sdl-configure.log 2>&1 || { tail -40 sdl-configure.log; exit 1; }
   cmake --build sdl-build -j"$JOBS" > sdl-build.log 2>&1 && cmake --install sdl-build >> sdl-build.log 2>&1 || { tail -60 sdl-build.log; exit 1; }
