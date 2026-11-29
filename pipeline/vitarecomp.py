@@ -494,11 +494,29 @@ class Game:
         # 0x88000000; imports resolve to their exports. A name is the game's own sce_module/<name>.suprx
         # when it ships one, else the firmware's (dump/decrypted/us or sys/external: libgxm_es4, ...)
         self.MODS = (c.get("MODULES") or "").split()
+        # LOAD_MODULES="bin/*.self ...": app0 modules the game loads on demand (sceKernelLoadStartModule of
+        # "app0:bin/<name>.self"; MODLOAD-01). Each is recompiled at a base of its own after MODULES' and linked into
+        # the binary, but loaded and started only when the game asks (runtime/core/modload.c, RECOMP_LOAD_MODULES).
+        # Their names here: "lm_" + the app0-relative path's letters and digits (a C identifier)
+        self.LPATH = {}
+        for pat in (c.get("LOAD_MODULES") or "").split():
+            for f in sorted(glob.glob(os.path.join(glob.escape(os.path.join(self.W, "app0")), pat))):
+                rel = os.path.relpath(f, os.path.join(self.W, "app0")).replace(os.sep, "/")
+                self.LPATH["lm_" + re.sub(r"[^0-9A-Za-z]", "_", rel)] = rel
+        self.LMODS = list(self.LPATH)
+        self.ALL = self.MODS + self.LMODS
+        if self.ALL:
+            ENV["RECOMP_MODULE_BASES"] = " ".join(os.path.join(self.OUT, "mod_" + m) for m in self.ALL)
+        else:
+            ENV.pop("RECOMP_MODULE_BASES", None)
         if self.MODS:
-            ENV["RECOMP_MODULE_BASES"] = " ".join(os.path.join(self.OUT, "mod_" + m) for m in self.MODS)
             ENV["RECOMP_MODULES"] = ",".join(os.path.join(self.OUT, m + ".img") for m in self.MODS)
         else:
-            ENV.pop("RECOMP_MODULE_BASES", None); ENV.pop("RECOMP_MODULES", None)
+            ENV.pop("RECOMP_MODULES", None)
+        if self.LMODS:
+            ENV["RECOMP_LOAD_MODULES"] = ";".join(f"{self.LPATH[m]}={os.path.join(self.OUT, m + '.img')}" for m in self.LMODS)
+        else:
+            ENV.pop("RECOMP_LOAD_MODULES", None)
         # the analysis recompile reads: analyze.py's, else an earlier Ghidra export
         self.DATA = os.path.join(self.W, "analysis", "eboot.data.json")
         if not os.path.isfile(self.DATA): self.DATA = os.path.join(self.W, "ghidra", "eboot.data.json")
@@ -512,7 +530,11 @@ class Game:
     def mod_base(i):
         return 0x88000000 + 0x1000000 * i
 
+    def var_base(self, i):   # a module's imported-variable slots: MODULES' 32 KB each from 0xfff80000, LOAD_MODULES' 2 KB each from 0xffe00000
+        return 0xfff80000 + 0x8000 * i if i < len(self.MODS) else 0xffe00000 + 0x800 * (i - len(self.MODS))
+
     def modelf(self, m):
+        if m in self.__dict__.get("LPATH", {}): return os.path.join(self.W, "app0", self.LPATH[m] + ".elf")   # (add's tree: each ELF beside its SELF)
         # (a console dump's first, then a firmware update file's from vitarecomp firmware, the newest version
         # first: libgxm_es4/libgpu_es4 3.65 -> 3.74 differ only in a version constant and the module fingerprint)
         own = os.path.join(self.W, "elf", m + ".suprx.elf")
@@ -526,7 +548,7 @@ class Game:
     def links(self, skip):   # --link for every module but the one named (main: "")
         l = []
         if skip: l += ["--link", f"{os.path.join(self.W, 'elf', self.ELF)}@0x81000000"]
-        for i, m in enumerate(self.MODS):
+        for i, m in enumerate(self.ALL):
             if m != skip: l += ["--link", f"{self.modelf(m)}@{self.mod_base(i):#x}"]
         return l
 
@@ -613,21 +635,21 @@ def cmd_analyze(g):
         with open(os.path.join(A, "pack_seeds.txt"), "w") as f:
             for s in g.FUNCTION_SEEDS.split(): f.write(f"{s.split(':')[0]} {s.partition(':')[2]}\n")
         seeds += ["--seeds", os.path.join(A, "pack_seeds.txt")]
-    for i, m in enumerate(g.MODS):
+    for i, m in enumerate(g.ALL):
         # (recompiler/seeds/<module>.txt: the ones that ship -- a new install's firmware modules need them from the first build;
         # $SEEDS: what this machine's runs found since, merged into the shipped set by hand)
         fw = []
         for f in (os.path.join(RECOMPILER, "seeds", m + ".txt"), os.path.join(g.SEEDS, m + ".txt")):
             if os.path.isfile(f): fw += ["--seeds", f"{f}@{g.mod_base(i):#x}"]
         run([PY, os.path.join(RECOMPILER, "analyze.py"), g.modelf(m), os.path.join(A, m + ".data.json"), "--base", f"{g.mod_base(i):#x}"] + g.links(m) +
-            ["--var-base", f"{0xfff80000 + 0x8000 * i:#x}"] + seeds + fw)
+            ["--var-base", f"{g.var_base(i):#x}"] + seeds + fw)
     run([PY, os.path.join(RECOMPILER, "analyze.py"), os.path.join(W, "elf", g.ELF), os.path.join(A, "eboot.data.json")] + g.links("") + seeds)
 
 
 def cmd_recompile(g):
     W, OUT = g.W, g.OUT
     os.makedirs(OUT, exist_ok=True)
-    for i, m in enumerate(g.MODS):
+    for i, m in enumerate(g.ALL):
         # MOD_HOOKS / MOD_IHOOKS="addr:name ...": HOOKS / IHOOKS for the loaded modules' code (Sony's libraries), each going to
         # the module whose 16 MB slot holds its address (e.g. libgxm's shader patcher: the shader prebuild)
         lo = g.mod_base(i)
@@ -644,6 +666,8 @@ def cmd_recompile(g):
     run([PY, os.path.join(RECOMPILER, "recomp.py"), g.DATA, os.path.join(OUT, g.BASE + ".c"), "--split", g.SPLIT] + hk + (ENV.get("RECOMP_PY_FLAGS") or "").split())   # RECOMP_PY_FLAGS: extra options for an A/B (--unordered-loads)
     run_filtered([PY, os.path.join(RECOMPILER, "mkimage.py"), g.DATA, os.path.join(OUT, g.BASE + ".img"), os.path.join(W, "elf", g.ELF)], "TLS|VARS")
     with open(os.path.join(OUT, ".recompile_inputs"), "w", newline="\n") as f: f.write(recompile_inputs(g) + "\n")   # (ready's)
+    # loadmodules.txt: "<app0 path>=<image name>" for each LOAD_MODULES image (a packager reads it: runtime/platform/ios/pack-ios.py)
+    with open(os.path.join(OUT, "loadmodules.txt"), "w", newline="\n") as f: f.write("".join(f"{g.LPATH[m]}={m}\n" for m in g.LMODS))
 
 
 def pack_codegen_bytes(path):
@@ -722,7 +746,7 @@ def cmd_build(g, mode):
     out, extra = {"verify": (base + "_verify", {"VERIFY": "1"}), "profile": (base + "_prof", {"PROFILE": "1"})}.get(mode, (os.path.join(g.OUT, g.EXE.removesuffix(".exe")), {}))
     if g.windows: extra["TARGET"] = "windows"
     if pgo_flags: extra["RECOMP_CFLAGS"] = " ".join(x for x in (ENV.get("RECOMP_CFLAGS") or "", pgo_flags) if x); say(f"{g.T}: built with its profile ({os.path.basename(pgo)})")
-    mods = [os.path.join(g.OUT, "mod_" + m) for m in g.MODS]
+    mods = [os.path.join(g.OUT, "mod_" + m) for m in g.ALL]
     run([PY, os.path.join(RUNTIME, "build.py"), base, out] + mods, env=env_with(e, extra))
     if mode not in ("verify", "profile") and not ENV.get("RECOMP_BIN"):   # (ready's: which tools built the play program)
         with open(os.path.join(g.OUT, ".built_version"), "w", newline="\n") as f: f.write(tools_version() + "\n")
@@ -848,9 +872,9 @@ def take_missed(g, missed):
             if not ln.split(): continue
             a, kind = ln.split()[0], " ".join(ln.split()[1:])
             f, line = os.path.join(W, "analysis", "seeds.txt"), f"{a} {kind}"
-            for i, m in enumerate(g.MODS):
+            for i, m in enumerate(g.ALL):
                 b = g.mod_base(i)
-                if b <= int(a, 0) < b + 0x1000000 and not g.modelf(m).startswith(os.path.join(W, "elf") + os.sep):
+                if b <= int(a, 0) < b + 0x1000000 and not g.modelf(m).startswith(W + os.sep):   # (the game's own modules: elf/ and app0/)
                     os.makedirs(g.SEEDS, exist_ok=True); f = os.path.join(g.SEEDS, m + ".txt"); line = f"{int(a, 0) - b:#x} {kind}"
             have = open(f).read().splitlines() if os.path.isfile(f) else []
             new += line not in have
