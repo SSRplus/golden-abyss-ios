@@ -1,0 +1,215 @@
+# Builds the unsigned .ipa of GOD EATER 2 RAGE BURST (PCSE00789) from a game you supply as a link:
+# Actions > build-ge2rb > Run workflow. Same steps as build-ipa.yml, with the title, the app name and the game's pack fixed.
+#
+#   game_url / firmware_url / update_url   as in build-ipa.yml (or the secrets GAME_URL, FIRMWARE_URL, UPDATE_URL)
+#
+# The pack (NAME, MODULES, RUN_ENV: aspect hook, 2d HUD, 30/60/120 fps) is written into the library (dump/packs/PCSE00789)
+# before the import, without GENERATED, so the import keeps it instead of making an empty experimental one.
+# The ipa holds the game's own data: keep this repository private and never publish the file.
+name: build-ge2rb
+on:
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: Direct link to the game's zip (or .pkg). Empty = the GAME_URL secret
+        required: false
+        type: string
+      firmware_url:
+        description: Direct link to PSP2UPDAT.PUP, when the zip has none. Empty = the FIRMWARE_URL secret
+        required: false
+        type: string
+      update_url:
+        description: Direct link to the game's update (.pkg / zip), optional. Empty = the UPDATE_URL secret
+        required: false
+        type: string
+      title:
+        description: Title id to build
+        required: false
+        default: PCSE00789
+        type: string
+      experimental:
+        description: Build a version the game's pack doesn't play anyway (another region or version; no game-specific fixes)
+        required: false
+        default: true
+        type: boolean
+      app_name:
+        description: Bundle name of the app (letters and digits)
+        required: false
+        default: GodEaterRageBurst
+        type: string
+      runner:
+        description: Runner label (a Mac with Xcode)
+        required: false
+        default: macos-26
+        type: string
+      release:
+        description: Publish the ipa as a GitHub release (a file over 2 GB is split in parts .partaa, .partab (join them with cat)). Keep the repository private
+        required: false
+        default: true
+        type: boolean
+      retention_days:
+        description: Days the ipa stays downloadable
+        required: false
+        default: "3"
+        type: string
+permissions:
+  contents: write   # (the release the ipa is published to)
+concurrency:
+  group: build-ge2rb-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 360
+    env:
+      GAME_URL: ${{ inputs.game_url || secrets.GAME_URL }}
+      FIRMWARE_URL: ${{ inputs.firmware_url || secrets.FIRMWARE_URL }}
+      UPDATE_URL: ${{ inputs.update_url || secrets.UPDATE_URL }}
+      ATIV_IOS_TOOLCHAIN: /Users/runner/ativ-ios
+      ATIV_IOS_TC: /usr/bin
+      ATIV_IOS_LD: apple
+      TARGET: ios
+      ATIV_DUMP: ${{ github.workspace }}/dump   # (firmware, decrypted game, recompiled code: one library for every step)
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: links
+        run: |
+          for v in GAME_URL FIRMWARE_URL UPDATE_URL; do [[ -n ${!v} ]] && echo "::add-mask::${!v}"; done
+          [[ -n $GAME_URL ]] || { echo "::error::no game link: fill game_url, or add the GAME_URL secret"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+
+      - name: room on the runner
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /Library/Developer/CoreSimulator /Users/runner/Library/Android /Users/runner/.dotnet /Users/runner/hostedtoolcache/Java* 2>/dev/null || true
+          df -h / | tail -1; sysctl -n hw.ncpu hw.memsize | tr '\n' ' '; echo
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+
+      - name: python packages
+        run: python -m pip install -r requirements.txt
+
+      - name: iOS toolchain cache
+        id: tc
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: ${{ env.ATIV_IOS_TOOLCHAIN }}
+          key: ios-toolchain-${{ runner.arch }}-${{ hashFiles('runtime/platform/ios/setup-toolchain.sh') }}
+
+      - name: iOS toolchain (SDL3, zlib, SPIRV-Cross, FFmpeg)
+        run: |
+          command -v ninja >/dev/null || brew install ninja >/dev/null 2>&1 || true
+          echo "xcode: $(xcodebuild -version | tr '\n' ' ')"; echo "sdk: $(xcrun --sdk iphoneos --show-sdk-path)"
+          bash runtime/platform/ios/setup-toolchain.sh
+          rm -rf "$ATIV_IOS_TOOLCHAIN"/{dl,sdl-src,sdl-build,spirv-src,spirv-build,zlib-src,ffmpeg-src,curl-src,curl-build}   # (sources and objects: not cached)
+
+      - name: aria2 (fast multi-connection download)
+        run: brew install aria2 >/dev/null 2>&1 || true; aria2c --version | head -1
+
+      - name: download the game
+        run: |
+          brew install aria2 >/dev/null 2>&1 || true
+          dl() {
+            local f="$RUNNER_TEMP/$(basename "$2").part"
+            aria2c -x16 -s16 -k1M --file-allocation=none --allow-overwrite=true --max-tries=5 \
+              --user-agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" \
+              -d "$RUNNER_TEMP" -o "$(basename "$f")" "$1"
+            bash dev/ci/fetch.sh "file://$f" "$2"
+            rm -f "$f"
+          }
+          dl "$GAME_URL" "$RUNNER_TEMP/dl"
+          [[ -z $UPDATE_URL ]]   || dl "$UPDATE_URL" "$RUNNER_TEMP/dl/update"
+          [[ -z $FIRMWARE_URL ]] || dl "$FIRMWARE_URL" "$RUNNER_TEMP/dl/firmware"
+
+      - name: what the download holds
+        run: python -I dev/ci/find_inputs.py "$RUNNER_TEMP/dl" --json "$RUNNER_TEMP/inputs.json"
+
+      - name: GE2RB pack (PCSE00789)
+        run: |
+          d="$ATIV_DUMP/packs/PCSE00789"; mkdir -p "$d"
+          cat > "$d/pack.toml" <<'EOF'
+          AUTO_GENERATED = "pack-init"
+          NAME = "GOD EATER 2 RAGE BURST"
+          ELF = "eboot.bin.elf"
+          MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
+          LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
+          RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60,120"
+          EOF
+          python -I -c "import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb')); print('pack ok')" "$d/pack.toml"
+
+      - name: firmware, decrypt, recompile
+        id: game
+        env:
+          WANT_TITLE: ${{ inputs.title }}
+          EXPERIMENTAL: ${{ inputs.experimental }}
+        run: |
+          args=(--github-output "$GITHUB_OUTPUT")
+          [[ -z $WANT_TITLE ]] || args+=(--title "$WANT_TITLE")
+          [[ $EXPERIMENTAL == false ]] || args+=(--experimental)
+          python -I dev/ci/prepare_game.py "$RUNNER_TEMP/dl" "${args[@]}"
+          df -h / | tail -1
+
+      - name: build the app (arm64 iOS)
+        env:
+          TITLE: ${{ steps.game.outputs.title }}
+          JOBS: "3"   # a part file of the game's C needs ~2 GB while it compiles
+        run: |
+          export ATIV_IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          python pipeline/vitarecomp.py build "$TITLE"
+          ls -la "dump/decrypted/$TITLE/recomp/game_host"
+          df -h / | tail -1
+
+      - name: pack the ipa
+        id: pack
+        env:
+          TITLE: ${{ steps.game.outputs.title }}
+          GAME_NAME: ${{ steps.game.outputs.name }}
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          # the bundle's name: given, else Golden Abyss's own, else the game's name with only letters and digits
+          if [[ -z $APP_NAME ]]; then
+            if [[ $TITLE == PCSA00029 ]]; then APP_NAME=GoldenAbyss; elif [[ $TITLE == PCSE00789 ]]; then APP_NAME=GodEaterRageBurst; else APP_NAME=$(printf '%s' "$GAME_NAME" | tr -cd '[:alnum:]'); fi
+          fi
+          [[ -n $APP_NAME ]] || APP_NAME=$TITLE
+          export ATIV_IPA_OUT="$RUNNER_TEMP/ipa"; mkdir -p "$ATIV_IPA_OUT"
+          python runtime/platform/ios/pack-ios.py "$TITLE" --app-name "$APP_NAME" --display-name "${GAME_NAME:-$APP_NAME}"
+          ipa=$(ls "$ATIV_IPA_OUT"/*.ipa); echo "ipa=$ipa" >> "$GITHUB_OUTPUT"
+          { echo "### $APP_NAME ($TITLE)"; echo; echo "unsigned ipa: $(du -h "$ipa" | cut -f1). Sign it with Sideloadly, AltStore or TrollStore (docs/ios.md section 6)."; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: ipa
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: ${{ steps.game.outputs.title }}-unsigned-ipa
+          path: ${{ steps.pack.outputs.ipa }}
+          compression-level: 0
+          retention-days: ${{ inputs.retention_days || 3 }}
+          if-no-files-found: error
+
+      - name: release
+        if: ${{ inputs.release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA: ${{ steps.pack.outputs.ipa }}
+          TITLE: ${{ steps.game.outputs.title }}
+        run: |
+          # a release asset is limited to 2 GiB: a bigger ipa goes up in parts of 1.9 GB (<name>.ipa.partaa, .partab ...: cat them together)
+          tag="ipa-${TITLE}-${GITHUB_RUN_NUMBER}"
+          dir="$RUNNER_TEMP/rel"; mkdir -p "$dir"; name=$(basename "$IPA")
+          if (( $(stat -f %z "$IPA") > 2000000000 )); then
+            split -b 1900m -a 2 "$IPA" "$dir/$name.part"
+            note="Over 2 GB, so in parts ($name.partaa, .partab ...). Join them: cat $name.part* > $name"
+          else
+            cp "$IPA" "$dir/$name"; note="Unsigned ipa: sign it with Sideloadly, AltStore or TrollStore."
+          fi
+          gh release create "$tag" "$dir"/* --prerelease --title "$TITLE ipa (run $GITHUB_RUN_NUMBER)" --notes "$note This holds the game's files from your own copy: keep the repository private."
+          echo "release: $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: logs of a failed run
+        if: failure()
+        run: |
+          for f in "$ATIV_IOS_TOOLCHAIN"/*.log; do [[ -f $f ]] && { echo "::group::$f"; tail -40 "$f"; echo "::endgroup::"; }; done
+          find dump -maxdepth 4 -name '*.log' 2>/dev/null | head -5 | while read -r f; do echo "::group::$f"; tail -60 "$f"; echo "::endgroup::"; done
+          true
