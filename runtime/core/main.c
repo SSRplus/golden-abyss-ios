@@ -62,12 +62,24 @@ void recomp_runfast(void) {
 #define GUEST_HEAP_END 0x80000000u
 static uint32_t heap_top = GUEST_HEAP;
 /* the guest memory in use: the loaded images' segments and the heap so far (gfx_capture.c snapshots these) */
-static uint32_t seg_lo[64], seg_hi[64]; static int nseg;
+#define MAX_SEGS 512   /* (64 before: a game with dozens of on-demand modules, 2-3 segments each, filled it) */
+static uint32_t seg_lo[MAX_SEGS], seg_hi[MAX_SEGS]; static int nseg;
 int guest_mem_ranges(uint32_t lo[], uint32_t hi[], int max) {
 	int n = 0;
 	for (int i = 0; i < nseg && n < max - 1; i++) { lo[n] = seg_lo[i]; hi[n] = seg_hi[i]; n++; }
 	lo[n] = GUEST_HEAP; hi[n] = heap_top; n++;
 	return n;
+}
+/* where a call or jump to code that is neither recompiled nor an import is a missed function (recorded for analyze.py --seeds):
+ * in the main program or the first modules (0x81000000..0xa0000000), or in any loaded image -- a game with many on-demand
+ * modules (LOAD_MODULES) has code well past 0xa0000000. Not one: a call through a null or poisoned pointer (outside every
+ * image) or into the imported-variable slots (0xffe00000 up, data) */
+static int missed_addr_ok(uint32_t addr) {
+	const uint32_t a = addr & ~1u;
+	if (a >= 0x81000000u && a < 0xa0000000u) return 1;
+	if (a >= 0xffe00000u) return 0;
+	for (int i = 0; i < nseg; i++) if (a >= seg_lo[i] && a < seg_hi[i]) return 1;
+	return 0;
 }
 static void heap_exhausted(uint32_t size);   /* (below: the import that asked, and every thread's last) */
 uint32_t guest_alloc(uint32_t size, uint32_t align) {
@@ -192,10 +204,12 @@ void host_summary(const char *why) { summary(why); }
  * main runs; their images are RECOMP_MODULES). An import goes to the module exporting it (as on
  * the console), except the plain memory/string functions the host does faster with the same result */
 typedef struct { const char *name; GuestFn (*lookup)(uint32_t); const char *(*import_name)(uint32_t); int (*is_arm)(uint32_t); } Module;
-static Module modules[16];
+#define MAX_MODULES 128   /* start-up MODULES + the ones a game loads on demand (LOAD_MODULES, modload.c) */
+static Module modules[MAX_MODULES];
 static int nmodules;
 void recomp_register_module(const char *name, GuestFn (*lookup)(uint32_t), const char *(*import_name)(uint32_t), int (*is_arm)(uint32_t)) {
-	if (nmodules < 16) modules[nmodules++] = (Module){name, lookup, import_name, is_arm};
+	if (nmodules < MAX_MODULES) modules[nmodules++] = (Module){name, lookup, import_name, is_arm};
+	else fprintf(stderr, "module %s: more than %d modules, not registered\n", name, MAX_MODULES);
 }
 GuestFn guest_lookup(uint32_t a) {
 	GuestFn f = recomp_lookup(a);
@@ -207,11 +221,18 @@ static const char *import_name_any(uint32_t a) {
 	for (int i = 0; !n && i < nmodules; i++) n = modules[i].import_name(a);
 	return n;
 }
-static struct { uint32_t addr; char name[60]; } *exports;   /* every loaded module's (images' EXPT records) */
+#define EXPORT_NAME 160   /* (the longest known export name is 96 characters) */
+static struct { uint32_t addr; char name[EXPORT_NAME]; } *exports;   /* every loaded module's (images' EXPT / EXPL records) */
 static uint32_t nexports;
+/* (a module loaded on demand adds or drops exports while game threads resolve imports: the list is read and changed
+ * under this lock; resolution is cached, so it is taken once per import, not per call) */
+static pthread_mutex_t exports_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t export_addr(const char *name) {
-	for (uint32_t i = 0; i < nexports; i++) if (!strcmp(exports[i].name, name)) return exports[i].addr;
-	return 0;
+	uint32_t a = 0;
+	pthread_mutex_lock(&exports_lock);
+	for (uint32_t i = 0; i < nexports; i++) if (exports[i].addr && !strcmp(exports[i].name, name)) { a = exports[i].addr; break; }
+	pthread_mutex_unlock(&exports_lock);
+	return a;
 }
 uint32_t module_export_addr(const char *name) { return export_addr(name); }   /* a loaded module's export by name (0: none) */
 /* GXM is Sony's own code (MODULES="... libgxm_es4 libgpu_es4"): every GXM call of the game goes to
@@ -459,9 +480,9 @@ void recomp_call_external(Cpu *c, uint32_t addr) {
 		 * Thumb code called or branched to (a branch target carries no Thumb bit; np_matching2's 0x8cee was
 		 * recorded as ARM); ARM: the rest, except after a register BLX, whose target's bit 0 says (seedmode.h) */
 		const char *sp = getenv("RECOMP_SEEDS");
-		FILE *sf = addr >= 0x81000000u && addr < 0xa0000000u ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;   /* (a call through a null or poisoned pointer is not a missed function) */
+		FILE *sf = missed_addr_ok(addr) ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;   /* (a call through a null or poisoned pointer is not a missed function) */
 		if (sf) {   /* the instruction set: seedmode.h (after a register BLX, the target's bit 0) */
-			const uint32_t lr = c->r[14], in = lr >= 0x81000004u && lr < 0xa0000000u;
+			const uint32_t lr = c->r[14], in = missed_addr_ok(lr) && (lr & ~1u) >= 0x81000004u;
 			const uint32_t before = !in ? 0 : (lr & 1) ? RD16((lr & ~1u) - 2) : RD32(lr - 4);
 			fprintf(sf, "%#x %s\n", addr & ~1u, seed_thumb(addr, lr, before, c->r) ? "thumb" : "arm"); fclose(sf);
 		}
@@ -673,7 +694,7 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 	pthread_mutex_lock(&host_lock);
 	fprintf(stderr, "jump to %#x: code the analysis missed (lr %#x)\n", addr, c->r[14]);
 	const char *sp = getenv("RECOMP_SEEDS");
-	FILE *sf = addr >= 0x81000000u && addr < 0xa0000000u ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;
+	FILE *sf = missed_addr_ok(addr) ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;
 	if (sf) { fprintf(sf, "%#x %s\n", addr & ~1u, thumb ? "thumb" : "arm"); fclose(sf); }
 	snprintf(gaps_stop, sizeof gaps_stop, "a jump to %#x, code the analysis missed (taken as a function on the next build)", addr);
 	if (*hle_last_format) fprintf(stderr, "last formatted string: %s\n", hle_last_format);
@@ -682,35 +703,65 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 
 static uint32_t module_starts[16];
 static int nmodule_starts;
-static void load_image(const char *path) {
+/* an image file's segments into guest memory and its records registered. ondemand (modload.c): a game module loaded
+ * while the game runs -- errors are returned, not fatal, and its module_start / module_stop (0: none) and the range
+ * its segments cover go to the caller instead of the start-up list */
+static int load_image_ex(const char *path, int ondemand, uint32_t *start, uint32_t *stop, uint32_t *lo, uint32_t *hi) {
 	FILE *f = fopen(path, "rb");
-	if (!f) { perror(path); exit(1); }
+	if (!f) { perror(path); if (ondemand) return -1; exit(1); }
 	char magic[4]; uint32_t n;
-	if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "VRIM", 4) || fread(&n, 4, 1, f) != 1) { fprintf(stderr, "%s: not an image\n", path); exit(1); }
+	if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "VRIM", 4) || fread(&n, 4, 1, f) != 1) { fprintf(stderr, "%s: not an image\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+	uint32_t l = 0xffffffffu, h_ = 0;
 	for (uint32_t i = 0; i < n; i++) {
 		uint32_t h[3];
-		if (fread(h, 4, 3, f) != 3) { fprintf(stderr, "%s: truncated\n", path); exit(1); }
-		if (h[2] && fread(G(h[0]), 1, h[1], f) != h[1]) { fprintf(stderr, "%s: truncated\n", path); exit(1); }
+		if (fread(h, 4, 3, f) != 3) { fprintf(stderr, "%s: truncated\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+		if (h[2] && fread(G(h[0]), 1, h[1], f) != h[1]) { fprintf(stderr, "%s: truncated\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+		if (!h[2] && ondemand) memset(G(h[0]), 0, h[1]);   /* (a reload starts from a zeroed .bss again) */
 		fprintf(stderr, "loaded %#010x %#9x%s\n", h[0], h[1], h[2] ? "" : " (zero)");
-		if (nseg < 64) { seg_lo[nseg] = h[0]; seg_hi[nseg] = h[0] + h[1]; nseg++; }
+		if (nseg < MAX_SEGS) { seg_lo[nseg] = h[0]; seg_hi[nseg] = h[0] + h[1]; nseg++; }
+		if (h[0] < 0xffe00000u) {   /* (the module's range: its segments, not its imported-variable slots up there) */
+			if (h[0] < l) l = h[0];
+			if (h[0] + h[1] > h_) h_ = h[0] + h[1];
+		}
 	}
+	if (start) *start = 0;
+	if (stop) *stop = 0;
+	if (lo) *lo = l;
+	if (hi) *hi = h_;
 	char tag[4];
 	while (fread(tag, 1, 4, f) == 4) {
 		if (!memcmp(tag, "TLS", 4)) {
 			if (fread(tls_template, 4, 3, f) == 3)
 				fprintf(stderr, "TLS template %#x, %#x bytes, block %#x\n", tls_template[0], tls_template[1], tls_template[2]);
-		} else if (!memcmp(tag, "EXPT", 4)) {   /* a module's exports: (address, name) */
+		} else if (!memcmp(tag, "EXPT", 4) || !memcmp(tag, "EXPL", 4)) {   /* a module's exports: (address, name) --
+			 * EXPT: u32 address + a 60-byte name; EXPL: u32 address, u16 length, the name (the ones longer than 59
+			 * characters: C++ names such as sce::Json::Initializer::initialize, which EXPT cut and nothing matched) */
+			int lng = !memcmp(tag, "EXPL", 4);
 			if (fread(&n, 4, 1, f) != 1) break;
+			pthread_mutex_lock(&exports_lock);
 			exports = realloc(exports, (nexports + n) * sizeof *exports);
-			if (fread(exports + nexports, sizeof *exports, n, f) != n) break;
-			for (uint32_t i = 0; i < n; i++) exports[nexports + i].name[59] = 0;
-			nexports += n;
+			uint32_t got = 0;
+			for (; got < n; got++) {
+				uint32_t a; uint16_t len = 59;
+				if (fread(&a, 4, 1, f) != 1 || (lng && fread(&len, 2, 1, f) != 1)) break;
+				char nm[EXPORT_NAME] = {0}; size_t take = len < EXPORT_NAME - 1 ? len : EXPORT_NAME - 1;
+				if (lng) { if (fread(nm, 1, take, f) != take || (len > take && fseek(f, len - take, SEEK_CUR))) break; }
+				else { char raw[60]; if (fread(raw, 1, 60, f) != 60) break; memcpy(nm, raw, 59); }
+				exports[nexports + got].addr = a; memcpy(exports[nexports + got].name, nm, EXPORT_NAME);
+			}
+			nexports += got;
+			pthread_mutex_unlock(&exports_lock);
+			if (got != n) break;
 		} else if (!memcmp(tag, "PPRM", 4)) {   /* the program's process parameters */
 			extern uint32_t process_param;
 			if (fread(&process_param, 4, 1, f) != 1) break;
 		} else if (!memcmp(tag, "MSTA", 4)) {   /* a module's module_start */
 			uint32_t a; if (fread(&a, 4, 1, f) != 1) break;
-			if (nmodule_starts < 16) module_starts[nmodule_starts++] = a;
+			if (ondemand) { if (start) *start = a; }
+			else if (nmodule_starts < 16) module_starts[nmodule_starts++] = a;
+		} else if (!memcmp(tag, "MSTO", 4)) {   /* a module's module_stop (run by modload.c's unload) */
+			uint32_t a; if (fread(&a, 4, 1, f) != 1) break;
+			if (ondemand && stop) *stop = a;
 		} else if (!memcmp(tag, "VARS", 4)) {   /* imported variables: (slot address, name) */
 			if (fread(&n, 4, 1, f) != 1) break;
 			for (uint32_t i = 0; i < n; i++) {
@@ -723,6 +774,20 @@ static void load_image(const char *path) {
 		} else break;
 	}
 	fclose(f);
+	return 0;
+}
+static void load_image(const char *path) { load_image_ex(path, 0, 0, 0, 0, 0); }
+/* modload.c's side of the loader (MODLOAD-01) */
+int image_load_module(const char *img, uint32_t *start, uint32_t *stop, uint32_t *lo, uint32_t *hi) {
+	return load_image_ex(img, 1, start, stop, lo, hi);
+}
+void image_drop_exports(uint32_t lo, uint32_t hi) {   /* an unloaded module's exports stop resolving (entries kept, address 0) */
+	pthread_mutex_lock(&exports_lock);
+	for (uint32_t i = 0; i < nexports; i++) if (exports[i].addr >= lo && exports[i].addr < hi) exports[i].addr = 0;
+	pthread_mutex_unlock(&exports_lock);
+}
+void imports_reset(void) {   /* every import resolves again at its next call (a module came or went) */
+	for (uint32_t h = 0; h < RESOLVE_SLOTS; h++) __atomic_store_n(&resolved[h].known, 0, __ATOMIC_RELEASE);
 }
 
 /* ---- guest profiler (a build with -DRECOMP_TRACE, see build.sh): every guest instruction
@@ -960,6 +1025,25 @@ static void ios_bootstrap(int *argc, char ***argv) {
 		}
 		fclose(f);
 		if (mods[0]) setenv("RECOMP_MODULES", mods, 0);
+	}
+	/* RECOMP_LOAD_MODULES: the game's own modules it loads on demand (LOAD_MODULES, modload.c), one "<app0 path>=<name>"
+	 * a line in <data>/loadmodules.txt, each image <data>/<name>.img -- recompiled into the program, loaded and started
+	 * only when the game's sceKernelLoadStartModule asks for it */
+	snprintf(p, sizeof p, "%s/loadmodules.txt", data);
+	if ((f = fopen(p, "r"))) {
+		static char lm[PATH_MAX * 8]; lm[0] = 0;
+		char line[512];
+		while (fgets(line, sizeof line, f)) {
+			line[strcspn(line, "\r\n")] = 0;
+			char *eq = strchr(line, '=');
+			if (!eq || eq == line || !eq[1]) continue;
+			*eq = 0;
+			char one[PATH_MAX + 512];
+			snprintf(one, sizeof one, "%s%s=%s/%s.img", lm[0] ? ";" : "", line, data, eq + 1);
+			if (strlen(lm) + strlen(one) < sizeof lm) strcat(lm, one);
+		}
+		fclose(f);
+		if (lm[0]) setenv("RECOMP_LOAD_MODULES", lm, 0);
 	}
 	/* the pack's shader recipes, when the bundle carries them */
 	snprintf(p, sizeof p, "%s/shaders.txt", data);
