@@ -988,7 +988,7 @@ static uint32_t tp_bits;
 static int tp_aim_latched;
 enum { TP_NATIVE_BUTTON, TP_NATIVE_AIM_TAP, TP_NATIVE_FIRE_LOOK };
 typedef struct { uint64_t id, at; float x, y; int mode, moved; } TpNativeContact;
-static TpNativeContact tp_native[8];
+static TpNativeContact tp_native[TP_MAX_BUTTONS];
 static uint8_t tp_stick[4] = { 128, 128, 128, 128 };
 /* Direct touch look is enabled by packs with a camera hook that consumes the
  * displacement. UI events accumulate screen-width fractions as a single atomic
@@ -1081,7 +1081,7 @@ int touchpad_native_aim_latched(void) { return tp_aim_latched; }
 static void tp_shoot_reset(int release_fire) {
 	int changed = tp_aim_latched;
 	tp_aim_latched = 0;
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < TP_MAX_BUTTONS; i++) {
 		TpNativeContact *contact = &tp_native[i];
 		if (contact->mode == TP_NATIVE_AIM_TAP) { contact->mode = TP_NATIVE_BUTTON; changed = 1; }
 		else if (contact->mode == TP_NATIVE_FIRE_LOOK) {
@@ -1161,7 +1161,7 @@ static void tp_layout(float w, float h) {
         tv.opacity = opacity;
         return;
     }
-    const uint32_t bits[8] = { TRIANGLE, CIRCLE, CROSS, SQUARE, LTRIG, RTRIG, START, SELECT };
+    const uint32_t bits[TP_MAX_BUTTONS] = { TRIANGLE, CIRCLE, CROSS, SQUARE, LTRIG, RTRIG, START, SELECT, UP, RIGHT, DOWN, LEFT };
     TpVisual next = touchpad_build_layout(key, bits);
     next.opacity = opacity;
     tp_clear();  /* a rotation, size change or toggle releases the old geometry's fingers */
@@ -1284,7 +1284,7 @@ static void tp_zone_tick(void) {
     {
         static int fire_state; static uint64_t fire_at;
         int r = -1;
-        for (int i = 0; i < 8; i++) if (tp_native[i].mode == TP_NATIVE_FIRE_LOOK) { r = i; break; }
+        for (int i = 0; i < TP_MAX_BUTTONS; i++) if (tp_native[i].mode == TP_NATIVE_FIRE_LOOK) { r = i; break; }
         if (r < 0 || !touchpad_native_shoot_available()) fire_state = 0;
         else {
             const uint64_t t = SDL_GetTicksNS();

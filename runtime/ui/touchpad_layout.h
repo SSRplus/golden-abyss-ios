@@ -14,7 +14,7 @@ static inline float touchpad_layout_margin(float h, float inset) {
 	return h * 0.025f + (inset < h * 0.030f ? inset : h * 0.030f);
 }
 
-static inline TpVisual touchpad_build_layout(TpLayoutKey p, const uint32_t bits[8]) {
+static inline TpVisual touchpad_build_layout(TpLayoutKey p, const uint32_t bits[TP_MAX_BUTTONS]) {
 	TpVisual v;
 	memset(&v, 0, sizeof v);
 	v.w = p.w; v.h = p.h; v.scale = p.scale; v.on = p.on; v.mirror = p.mirror;
@@ -47,7 +47,16 @@ static inline TpVisual touchpad_build_layout(TpLayoutKey p, const uint32_t bits[
 	const float offset = pw * 1.1f > pw * 0.5f + 40 ? pw * 1.1f : pw * 0.5f + 40;
 	v.b[6] = (TpButton){p.w / 2 + offset, mt + ph / 2, 0, pw / 2, ph / 2, 1, bits[6], TP_LABEL_START, 0};
 	v.b[7] = (TpButton){p.w / 2 - offset, mt + ph / 2, 0, pw / 2, ph / 2, 1, bits[7], TP_LABEL_SELECT, 0};
-	v.nb = 8;
+	/* the D-pad: four arrows under the shoulder on the side opposite the face buttons (the Vita's own place for it), above
+	 * the movement stick's pocket. A plus of four round keys, index 8..11: up, right, down, left. */
+	const float rd = rb * 0.82f, dg = rd * 2.15f;
+	const float dx = p.mirror ? p.w - mr - rd - dg : ml + rd + dg;
+	const float dy = p.h * 0.40f;
+	v.b[8]  = (TpButton){dx, dy - dg, rd, 0, 0, 0, bits[8],  TP_LABEL_UP, 0};
+	v.b[9]  = (TpButton){dx + dg, dy, rd, 0, 0, 0, bits[9],  TP_LABEL_RIGHT, 0};
+	v.b[10] = (TpButton){dx, dy + dg, rd, 0, 0, 0, bits[10], TP_LABEL_DOWN, 0};
+	v.b[11] = (TpButton){dx - dg, dy, rd, 0, 0, 0, bits[11], TP_LABEL_LEFT, 0};
+	v.nb = 12;
 	return v;
 }
 #endif

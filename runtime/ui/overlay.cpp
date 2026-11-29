@@ -327,7 +327,7 @@ static bool game_option(const char *name) {
 		if ((p == e || p[-1] == ',' || p[-1] == ' ') && (p[n] == 0 || p[n] == ',' || p[n] == ' ')) return true;
 	return false;
 }
-static void set_frame_rate(int fr) { P.fr = fr; settings_set_int("frame_rate", fr); settings_save(); }
+static void set_frame_rate(int fr) { P.fr = fr; settings_set_int("frame_rate", fr); settings_save(); fprintf(stderr, "settings: frame_rate %d (now read back as %d)\n", fr, settings_frame_rate()); }
 static void set_tcs(float v) { P.tcs = v; settings_set_float("touch_cursor_speed", v); settings_save(); }
 static void set_gyro(int on) { P.gyro = on != 0; settings_set_int("gyro", P.gyro); settings_save(); }
 static void set_gyro_pose(int flat) { P.gyro_flat = flat != 0; settings_set_str("gyro_pose", flat ? "flat" : "upright"); settings_save(); }
@@ -1594,6 +1594,13 @@ static void pad_glyph(ImDrawList *dl, int label, ImVec2 c, float r, ImU32 col) {
 		dl->PathStroke(col, ImDrawFlags_Closed, t); } break;
 	case TP_LABEL_START: { const float s = r * 0.34f;   /* a play mark, filled */
 		dl->PathLineTo(ImVec2(c.x - s * 0.7f, c.y - s)); dl->PathLineTo(ImVec2(c.x - s * 0.7f, c.y + s)); dl->PathLineTo(ImVec2(c.x + s, c.y));
+		dl->PathFillConvex(col); } break;
+	case TP_LABEL_UP: case TP_LABEL_RIGHT: case TP_LABEL_DOWN: case TP_LABEL_LEFT: {   /* the D-pad's arrows: a filled triangle pointing that way */
+		const float s = r * 0.36f;
+		const float dx = label == TP_LABEL_RIGHT ? 1.f : label == TP_LABEL_LEFT ? -1.f : 0.f, dy = label == TP_LABEL_DOWN ? 1.f : label == TP_LABEL_UP ? -1.f : 0.f;
+		dl->PathLineTo(ImVec2(c.x + dx * s, c.y + dy * s));
+		dl->PathLineTo(ImVec2(c.x - dx * s * 0.7f - dy * s * 0.9f, c.y - dy * s * 0.7f + dx * s * 0.9f));
+		dl->PathLineTo(ImVec2(c.x - dx * s * 0.7f + dy * s * 0.9f, c.y - dy * s * 0.7f - dx * s * 0.9f));
 		dl->PathFillConvex(col); } break;
 	case TP_LABEL_SELECT: { const float s = r * 0.36f;   /* two bars, like a bar of menu lines */
 		dl->AddLine(ImVec2(c.x - s, c.y - s * 0.5f), ImVec2(c.x + s, c.y - s * 0.5f), col, s * 0.42f);

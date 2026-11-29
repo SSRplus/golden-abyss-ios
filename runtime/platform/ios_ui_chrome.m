@@ -281,6 +281,13 @@ static void pad_glyph_cg(CGContextRef c, int label, float cx, float cy, float r,
 		CGContextStrokePath(c);
 		CGContextMoveToPoint(c, cx - s * 0.7f, cy - s); CGContextAddLineToPoint(c, cx - s * 0.7f, cy + s);
 		CGContextAddLineToPoint(c, cx + s, cy); CGContextClosePath(c); CGContextFillPath(c); } break;
+	case TP_LABEL_UP: case TP_LABEL_RIGHT: case TP_LABEL_DOWN: case TP_LABEL_LEFT: {   /* the D-pad's arrows: a filled triangle pointing that way */
+		const float s = r * 0.36f;
+		const float dx = label == TP_LABEL_RIGHT ? 1.f : label == TP_LABEL_LEFT ? -1.f : 0.f, dy = label == TP_LABEL_DOWN ? 1.f : label == TP_LABEL_UP ? -1.f : 0.f;
+		CGContextMoveToPoint(c, cx + dx * s, cy + dy * s);
+		CGContextAddLineToPoint(c, cx - dx * s * 0.7f - dy * s * 0.9f, cy - dy * s * 0.7f + dx * s * 0.9f);
+		CGContextAddLineToPoint(c, cx - dx * s * 0.7f + dy * s * 0.9f, cy - dy * s * 0.7f - dx * s * 0.9f);
+		CGContextClosePath(c); CGContextFillPath(c); } break;
 	case TP_LABEL_SELECT: { const float s = r * 0.36f;
 		CGContextStrokePath(c);
 		CGContextSetLineWidth(c, s * 0.42f);
@@ -349,10 +356,10 @@ static void pad_paint_cg(CGContextRef c, const TpVisual *tv) {
 /* Each control owns a small cached image. Moving a stick must not allocate/rasterize a
  * full 2796x1290 canvas every refresh; unchanged buttons cost no image work at all. */
 @interface PadLayer : UIView {
-    CALayer *pictures[10];
-    TpVisual previous[10];
-    CGFloat imageScale[10];
-    BOOL valid[10];
+    CALayer *pictures[TP_MAX_BUTTONS + 2];   /* the buttons, then the two sticks */
+    TpVisual previous[TP_MAX_BUTTONS + 2];
+    CGFloat imageScale[TP_MAX_BUTTONS + 2];
+    BOOL valid[TP_MAX_BUTTONS + 2];
 }
 - (void)sync;
 @end
@@ -386,7 +393,7 @@ static void pad_paint_cg(CGContextRef c, const TpVisual *tv) {
     }
     const CGFloat scale = self.window.screen.scale;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < TP_MAX_BUTTONS; i++) {
         if (i >= snapshot.nb) { pictures[i].hidden = YES; continue; }
         TpVisual visual = {0}; visual.on = 1; visual.opacity = snapshot.opacity;
         visual.nb = 1; visual.b[0] = snapshot.b[i];
@@ -396,7 +403,7 @@ static void pad_paint_cg(CGContextRef c, const TpVisual *tv) {
     }
     for (int stick = 0; stick < 2; stick++) {
         const int active = stick ? snapshot.sr_active : snapshot.sl_active;
-        if (!active) { pictures[8 + stick].hidden = YES; continue; }
+        if (!active) { pictures[TP_MAX_BUTTONS + stick].hidden = YES; continue; }
         const float x = stick ? snapshot.sr_x : snapshot.sl_x, y = stick ? snapshot.sr_y : snapshot.sl_y;
         const float reach = stick ? snapshot.sr_r : snapshot.sl_r;
         float dx = (stick ? snapshot.sr_kx : snapshot.sl_kx) - x;
@@ -407,18 +414,18 @@ static void pad_paint_cg(CGContextRef c, const TpVisual *tv) {
         visual.sl_active = 1; visual.sl_x = x; visual.sl_y = y; visual.sl_r = reach;
         visual.sl_kx = x + dx; visual.sl_ky = y + dy;
         const CGFloat extent = reach * 1.42 + 2; /* base + fully deflected knob, including stroke */
-        [self paint:visual inRect:CGRectMake(x - extent, y - extent, extent * 2, extent * 2) slot:8 + stick scale:scale];
+        [self paint:visual inRect:CGRectMake(x - extent, y - extent, extent * 2, extent * 2) slot:TP_MAX_BUTTONS + stick scale:scale];
     }
     [CATransaction commit];
 }
 @end
 
 static PadLayer *g_pad_layer;        /* control-sized cached artwork, synchronized with tp_layout */
-static PadBtn   *g_pad_hits[8];       /* its touch areas, positioned from the same TpVisual */
+static PadBtn   *g_pad_hits[TP_MAX_BUTTONS];       /* its touch areas, positioned from the same TpVisual */
 static UIImpactFeedbackGenerator *g_hap[3];   /* light / medium / soft, prepared as they're first asked */
 
 void ios_ui_chrome_cancel_controls(void) {
-    for (int i = 0; i < 8; i++) if (g_pad_hits[i]) {
+    for (int i = 0; i < TP_MAX_BUTTONS; i++) if (g_pad_hits[i]) {
         PadBtn *view = g_pad_hits[i];
         if (view->down) touchpad_native_end(10 + i, view->contact, 0, 0, 1);
         view->down = 0; view->contact = 0;
@@ -1290,7 +1297,7 @@ void ios_ui_pad_layout(void) {
 	g_pad_layer.hidden = !tv->on;   /* (its drawing checks the same flag: this hides the canvas itself) */
 	chrome_log("    chrome: pad layout (%s) %d buttons, canvas %.0fx%.0f at (%.0f, %.0f)", tv->on ? "on" : "off", tv->nb,
 	           g_pad_layer.bounds.size.width, g_pad_layer.bounds.size.height, g_pad_layer.frame.origin.x, g_pad_layer.frame.origin.y);
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < TP_MAX_BUTTONS; i++) {
 		PadBtn *v = g_pad_hits[i];
 		if (!v) {
 			if (!tv->on || i >= tv->nb) continue;
@@ -1312,7 +1319,7 @@ void ios_ui_pad_layout(void) {
 		else { const float e = b->r * 1.18f; v.frame = CGRectMake(b->x - e, b->y - e, 2 * e, 2 * e); }
 		v.hidden = NO;
         v.isAccessibilityElement = YES;
-        static NSString *const names[8] = {@"Triangle", @"Circle", @"Cross", @"Square", @"Left shoulder", @"Right shoulder", @"Start", @"Select"};
+        static NSString *const names[TP_MAX_BUTTONS] = {@"Triangle", @"Circle", @"Cross", @"Square", @"Left shoulder", @"Right shoulder", @"Start", @"Select", @"D-pad up", @"D-pad right", @"D-pad down", @"D-pad left"};
         v.accessibilityLabel = names[i]; v.accessibilityTraits = UIAccessibilityTraitButton;
 		chrome_log("    chrome:   btn %d -> (%.0f, %.0f, %.0f x %.0f) %s", i, v.frame.origin.x, v.frame.origin.y, v.frame.size.width, v.frame.size.height, b->pill ? "pill" : "round");
 	}
@@ -1364,7 +1371,7 @@ int ios_ui_chrome_handle_event(const SDL_Event *event) {
     const BOOL hideChrome = overlay_is_open() || (reasons & 8);
     g_eye.hidden = hideChrome; g_menu_gear.hidden = overlay_is_open() || (reasons & 8);
     const BOOL hidePad = !touchpad_on() || reasons;
-    for (int i = 0; i < 8; i++) if (g_pad_hits[i]) {
+    for (int i = 0; i < TP_MAX_BUTTONS; i++) if (g_pad_hits[i]) {
         if (hidePad && g_pad_hits[i]->down) {
             touchpad_native_end(10 + i, g_pad_hits[i]->contact, 0, 0, 1);
             g_pad_hits[i]->down = 0; g_pad_hits[i]->contact = 0;

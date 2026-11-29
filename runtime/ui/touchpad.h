@@ -33,7 +33,9 @@ extern "C" {
 #endif
 
 enum { TP_LABEL_NONE, TP_LABEL_CROSS, TP_LABEL_CIRCLE, TP_LABEL_SQUARE, TP_LABEL_TRIANGLE,
-       TP_LABEL_L, TP_LABEL_R, TP_LABEL_START, TP_LABEL_SELECT };
+       TP_LABEL_L, TP_LABEL_R, TP_LABEL_START, TP_LABEL_SELECT,
+       TP_LABEL_UP, TP_LABEL_RIGHT, TP_LABEL_DOWN, TP_LABEL_LEFT };
+#define TP_MAX_BUTTONS 12   /* the four face buttons, two shoulders, start, select, and the D-pad's four */
 
 typedef struct {
 	float x, y, r;      /* centre and radius (a shoulder is drawn as a rounded pill around it) */
@@ -57,7 +59,7 @@ typedef struct {
 	float sr_kx, sr_ky;
 	int   sr_active;
 
-	int nb; TpButton b[8];
+	int nb; TpButton b[TP_MAX_BUTTONS];
 	int opacity;        /* 0..100, how solid the controls are */
 	int mirror;         /* left-handed: sticks and buttons swap sides */
 } TpVisual;
