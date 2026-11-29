@@ -924,7 +924,8 @@ static void h_net_swap64(Cpu *c) { const uint32_t lo = c->r[0], hi = c->r[1]; c-
  * stops at boot when they answer the stub's family error (2026-11-30) */
 static void h_net_mac(Cpu *c) {
 	static const uint8_t mac[6] = { 0x02, 0x41, 0x54, 0x49, 0x56, 0x01 };
-	if (A0) memcpy(G(A0), mac, 6);
+	if (!A0) { RET(0x80410116u); return; }   /* SCE_NET_ERROR_EINVAL, as nativ-SP's netinfo.c */
+	memcpy(G(A0), mac, 6);
 	RET(0);
 }
 const HleEntry hle_net[] = {
