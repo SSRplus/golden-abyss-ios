@@ -121,17 +121,33 @@ def main():
     # the runtime's images: the game's, and the firmware modules recompiled with it
     imgs = sorted(f for f in os.listdir(OUT) if f.endswith(".img"))
     mods = []
+    lmods = []   # the modules the game loads on demand (LOAD_MODULES: lm_<path>.img), not started with the program
     for f in imgs:
         src = os.path.join(OUT, f)
         print(f"  {f} ({os.path.getsize(src) / 1e6:.1f} MB)")
         shutil.copy2(src, os.path.join(DATA, f))
-        if f != "game.img":
+        if f.startswith("lm_"):
+            lmods.append(f[:-4])
+        elif f != "game.img":
             mods.append(f[:-4])
 
     with open(os.path.join(DATA, "entry.txt"), "w", newline="\n") as f:
         f.write(entry + "\n")
     with open(os.path.join(DATA, "modules.txt"), "w", newline="\n") as f:
         f.write(" ".join(mods) + "\n")
+    # loadmodules.txt: "<app0-relative path>=<image name>" a line, the paths the game passes to sceKernelLoadStartModule
+    # ("app0:bin/x.self"). vitarecomp's recompile wrote it beside the images (pack LOAD_MODULES: its files, named
+    # "lm_" + the path's letters and digits); the runtime's bootstrap (main.c) reads it into RECOMP_LOAD_MODULES
+    lm_file = os.path.join(OUT, "loadmodules.txt")
+    lm_paths = {}
+    if os.path.isfile(lm_file):
+        for ln in open(lm_file, encoding="utf-8").read().splitlines():
+            p, _, n = ln.partition("=")
+            if p and n: lm_paths[n] = p
+    with open(os.path.join(DATA, "loadmodules.txt"), "w", newline="\n") as f:
+        for m in lmods:
+            if m in lm_paths: f.write(f"{lm_paths[m]}={m}\n")
+            else: print(f"  warning: {m}.img has no path in loadmodules.txt: the game can't load it")
 
     shaders = os.path.join(ROOT, "packs", TITLE, "shaders.txt")
     if os.path.isfile(shaders):
