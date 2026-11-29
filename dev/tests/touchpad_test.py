@@ -35,7 +35,7 @@ typedef uint64_t SDL_FingerID;
 typedef uint64_t SDL_TouchID;
 enum { SDL_EVENT_FINGER_DOWN=1, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_CANCELED };
 typedef struct { int type; struct { SDL_FingerID fingerID; float x, y; } tfinger; } SDL_Event;
-enum { SELECT=1, START=8, LTRIG=0x100, RTRIG=0x200, TRIANGLE=0x1000, CIRCLE=0x2000, CROSS=0x4000, SQUARE=0x8000,
+enum { SELECT=1, START=8, UP=0x10, RIGHT=0x20, DOWN=0x40, LEFT=0x80, LTRIG=0x100, RTRIG=0x200, TRIANGLE=0x1000, CIRCLE=0x2000, CROSS=0x4000, SQUARE=0x8000,
        L1=0x400, R1=0x800, L3=2, R3=4, PAD_L2=0x10000, PAD_R2=0x20000 };
 static const char *keys[] = {"touchpad", "touchpad_scale", "touchpad_left", "touchpad_opacity", "touchpad_rstick", "touch_look", "touch_shoot"};
 static int values[] = {1,100,0,42,1,0,1};
@@ -105,7 +105,7 @@ static void ios_ui_haptic(int kind) { assert(kind>=0 && kind<=2); }
 TESTS = r'''
 static int native_layouts;
 static void ios_ui_chrome_place(float x) { assert(x>=0 && x<tv.w); }
-static void ios_ui_pad_layout(void) { assert(tv.on ? tv.nb==8 : tv.nb==0); native_layouts++; }
+static void ios_ui_pad_layout(void) { assert(tv.on ? tv.nb==12 : tv.nb==0); native_layouts++; }
 static SDL_Event finger(int type, uint64_t id, float x, float y) {
     SDL_Event e={0}; e.type=type; e.tfinger.fingerID=id; e.tfinger.x=x; e.tfinger.y=y; return e;
 }
@@ -121,8 +121,8 @@ static void geometry(void) {
         touchpad_set_on(1); touchpad_set_scale(scales[sc]); touchpad_set_mirror(mirror);
         insets[1]=21; insets[2]=notch?59:0; insets[3]=notch?0:59;
         touchpad_layout_for(sizes[d][0],sizes[d][1]);
-        assert(tv.nb==8 && tv.w==sizes[d][0] && tv.h==sizes[d][1]);
-        for(int i=0;i<8;i++) {
+        assert(tv.nb==12 && tv.w==sizes[d][0] && tv.h==sizes[d][1]);
+        for(int i=0;i<12;i++) {
             const TpButton *b=&tv.b[i];
             float hw=b->pill?b->hw:b->r, hh=b->pill?b->hh:b->r;
             assert(b->x-hw>=0 && b->x+hw<=tv.w && b->y-hh>=0 && b->y+hh<=tv.h);
