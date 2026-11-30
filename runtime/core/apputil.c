@@ -703,6 +703,75 @@ void imedlg_answer(int seq, int ok, const char *text) {
 	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) { if (ok) ime_ok(text); else ime_finish(1, 1, "cancelled"); }
 	pthread_mutex_unlock(&ime_mu);
 }
+/* ---- SceIme, the in-game keyboard (sceImeOpen / sceImeUpdate / sceImeClose; God Eater 2's character-name screen). The game
+ * draws its own text field and wants its handler called with events: OPEN on the first sceImeUpdate, then, once the
+ * player has typed, UPDATE_TEXT and PRESS_ENTER (the text is in its inputTextBuffer, UTF-16, at most maxTextLength units
+ * and a 0), or PRESS_CLOSE when cancelled. The player types in the same card as sceImeDialog's (build_ime_dialog: SDL's
+ * text input, which raises the phone's keyboard); with nobody to answer (sd_auto) the initial text counts as typed.
+ * SceImeParam: type +0x14, option +0x18, work +0x1c, arg +0x20, handler +0x24, initialText +0x2c, maxTextLength +0x30,
+ * inputTextBuffer +0x34, enterLabel +0x38. Events go out after the lock is released: a handler may call sceImeClose. */
+enum { IME_EV_OPEN = 0, IME_EV_UPDATE_TEXT = 1, IME_EV_PRESS_CLOSE = 4, IME_EV_PRESS_ENTER = 5 };
+static struct { int open, sent_open, done; uint32_t handler, arg, buf, maxlen, prev_len, ev; } imelib;
+static uint32_t ime_rd32(uint32_t a) { uint32_t v; memcpy(&v, G(a), 4); return v; }
+static void ime_event(Cpu *c, uint32_t fn, uint32_t arg, uint32_t ev, uint32_t id, uint32_t len, uint32_t buf, int32_t change) {
+	uint8_t b[0x2c]; memset(b, 0, sizeof b);
+	memcpy(b, &id, 4);
+	if (id == IME_EV_UPDATE_TEXT) {   /* SceImeEditText: preeditIndex, preeditLength 0, caretIndex, str, editIndex 0, editLengthChange */
+		const uint32_t chg = (uint32_t)change;
+		memcpy(b + 4, &len, 4); memcpy(b + 12, &len, 4); memcpy(b + 16, &buf, 4); memcpy(b + 24, &chg, 4);
+	}
+	memcpy(G(ev), b, sizeof b);
+	guest_call(c, fn, arg, ev);
+}
+static void h_imelib_open(Cpu *c) {
+	if (!A0) { RET(0x80100702u); return; }   /* SCE_IME_ERROR_INVALID_POINTER */
+	const uint32_t prm = A0, type = ime_rd32(prm + 0x14), option = ime_rd32(prm + 0x18), handler = ime_rd32(prm + 0x24);
+	const uint32_t init = ime_rd32(prm + 0x2c), maxlen = ime_rd32(prm + 0x30), buf = ime_rd32(prm + 0x34);
+	const unsigned label = G(prm)[0x38];
+	if (!handler) { RET(0x80100718u); return; }
+	if (!buf) { RET(0x8010071au); return; }
+	if (!maxlen || maxlen > IME_MAX_TEXT) { RET(0x80100719u); return; }
+	pthread_mutex_lock(&ime_mu);
+	if (imelib.open) { pthread_mutex_unlock(&ime_mu); RET(0x80100700u); return; }   /* ALREADY_OPENED */
+	imelib.open = 1; imelib.sent_open = 0; imelib.done = 0; imelib.handler = handler; imelib.arg = ime_rd32(prm + 0x20); imelib.buf = buf; imelib.maxlen = maxlen;
+	ime.open = 1; ime.status = ST_RUNNING; ime.result = 0; ime.button = 0; ime.polls = 0; ime.seq++;
+	ime.type = type <= 5 ? (int)type : 0; ime.multiline = (option & 1) != 0; ime.password = 0; ime.label = label <= 3 ? (int)label : 0;
+	ime.maxlen = maxlen; ime.out = buf; ime.title[0] = 0; ime.text[0] = 0;
+	if (init) cdlg_utf16_to_utf8(G(init), maxlen, ime.text, sizeof ime.text);
+	{ uint32_t n = 0; if (init) while (n < maxlen && (G(init)[2 * n] || G(init)[2 * n + 1])) n++; imelib.prev_len = n; }
+	fprintf(stderr, "    ime: keyboard opened (up to %u characters, type %u, starts with \"%s\")\n", maxlen, type, ime.text);
+	pthread_mutex_unlock(&ime_mu);
+	RET(0);
+}
+static void h_imelib_update(Cpu *c) {
+	pthread_mutex_lock(&ime_mu);
+	if (!imelib.open) { pthread_mutex_unlock(&ime_mu); RET(0x80100701u); return; }   /* NOT_OPENED */
+	uint32_t ids[2]; int n = 0; uint32_t len = 0; int32_t change = 0;
+	if (!imelib.sent_open) { ids[n++] = IME_EV_OPEN; imelib.sent_open = 1; }
+	else if (!imelib.done) {
+		if (ime.open && ime.status == ST_RUNNING && ++ime.polls >= 3 && sd_auto()) { const char *e = getenv("RECOMP_IME_TEXT"); ime_ok(e ? e : ime.text); }
+		if (ime.open && ime.status == ST_FINISHED) {
+			if (ime.result == 0) {
+				uint32_t k = 0; while (k < imelib.maxlen && (G(imelib.buf)[2 * k] || G(imelib.buf)[2 * k + 1])) k++;
+				len = k; change = (int32_t)len - (int32_t)imelib.prev_len; imelib.prev_len = len;
+				ids[n++] = IME_EV_UPDATE_TEXT; ids[n++] = IME_EV_PRESS_ENTER;
+			} else ids[n++] = IME_EV_PRESS_CLOSE;
+			imelib.done = 1; ime.open = 0; ime.status = ST_NONE;   /* (the card is over: the game's field shows the text) */
+		}
+	}
+	if (!imelib.ev) imelib.ev = guest_alloc(0x2c, 8);
+	const uint32_t fn = imelib.handler, arg = imelib.arg, buf = imelib.buf, ev = imelib.ev;
+	pthread_mutex_unlock(&ime_mu);
+	for (int i = 0; i < n; i++) ime_event(c, fn, arg, ev, ids[i], len, buf, change);
+	RET(0);
+}
+static void h_imelib_close(Cpu *c) {
+	pthread_mutex_lock(&ime_mu);
+	const int was = imelib.open;
+	if (was) { imelib.open = 0; if (ime.open && ime.out == imelib.buf) { ime.open = 0; ime.status = ST_NONE; } }   /* (the card goes with it) */
+	pthread_mutex_unlock(&ime_mu);
+	RET(was ? 0 : 0x80100701u);
+}
 int cdlg_active(void) {
 	pthread_mutex_lock(&md_mu); const int m = md.open && md.status == ST_RUNNING && md.nbtn; pthread_mutex_unlock(&md_mu);
 	pthread_mutex_lock(&ime_mu); const int i = ime.open && ime.status == ST_RUNNING; pthread_mutex_unlock(&ime_mu);
@@ -850,6 +919,8 @@ const HleEntry hle_apputil[] = {
 	{"sceMsgDialogProgressBarInc", h_msg_bar_inc}, {"sceMsgDialogProgressBarSetValue", h_msg_bar_set}, {"sceMsgDialogProgressBarSetMsg", h_msg_bar_msg},
 	{"sceImeDialogInit", h_ime_init}, {"sceImeDialogGetStatus", h_ime_status}, {"sceImeDialogGetResult", h_ime_result},
 	{"sceImeDialogTerm", h_ime_term}, {"sceImeDialogAbort", h_ime_abort},
+	{"sceImeOpen", h_imelib_open}, {"sceImeUpdate", h_imelib_update}, {"sceImeClose", h_imelib_close},
+	{"sceImeSetCaret", h_zero}, {"sceImeSetText", h_zero}, {"sceImeSetPreeditGeometry", h_zero},
 	{"SceCommonDialog_33626E2C", h_eula_dlg_init}, {"SceCommonDialog_B7D4C911", h_eula_dlg_status},
 	{"SceCommonDialog_D1858A78", h_eula_dlg_result}, {"SceCommonDialog_BEBAEF25", h_eula_dlg_term}, {"SceCommonDialog_B55CF0E3", h_eula_dlg_term},
 	{"sceCommonDialogUpdate", h_zero},
