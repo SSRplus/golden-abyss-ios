@@ -4,7 +4,7 @@
 NAME = "GOD EATER 2 RAGE BURST"
 REGION = "US"
 ELF = "eboot.bin.elf"
-FUNCTION_SEEDS = "0xc50002f6 thumb"
+FUNCTION_SEEDS = "0xc50002f6:thumb"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
 # The game calls sceKernelLoadStartModule("app0:/modules_psvita/libdeflt.suprx") at start-up and retries forever when it
 # fails (black screen). These globs make the pipeline recompile modules_psvita/*.suprx (libdeflt, libmd5) and bin/*.self
