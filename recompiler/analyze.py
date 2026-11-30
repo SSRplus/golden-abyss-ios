@@ -756,7 +756,11 @@ def analyse(elf, out, compare=None, base=None, link=(), var_base=VAR_BASE):
             p = line.split()
             if len(p) == 2:
                 a = int(p[0], 16) + (int(sbase, 16) if sbase else 0)
-                if an.in_text(a): run_seeds.append((a, p[1] == "arm"))
+                arm = p[1] == "arm"
+                # an odd address is a Thumb function written the way a call or the session log shows it (0xc50002f7 for the function
+                # at 0xc50002f6): entries are even, the Thumb bit says the instruction set -- as an odd entry it was never decoded
+                if a & 1: a &= ~1; arm = False
+                if an.in_text(a): run_seeds.append((a, arm))
     strong = {a & ~1 for _, _, a in m.exports()}   # entries something calls or exports (not just a pointer to)
     jumped = set()   # addresses some function branches to internally
     todo = list(dict.fromkeys(list(seeds) + run_seeds))
