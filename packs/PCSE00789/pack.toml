@@ -7,13 +7,13 @@ ELF = "eboot.bin.elf"
 # libmd5.suprx (loaded at 0xc5000000): its small leaf functions at a 0x24 stride are reached only through pointers the analysis never
 # sees, so each one the game calls is a "call to 0xc500033f: neither recompiled code nor an import" stop (session.log, missed_functions.txt:
 # "0xc500033e thumb"). Addresses are EVEN (the Thumb bit is in the ":thumb", not in the address). 0xc5000362 is the next one in the stride.
-FUNCTION_SEEDS = "0xc50002f6:thumb 0xc500031a:thumb 0xc500033e:thumb 0xc5000362:thumb"
+FUNCTION_SEEDS = "0xc50002f6:thumb 0xc500031a:thumb 0xc500033e:thumb 0xc5000362:thumb 0x8108e130:thumb"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
 # The game calls sceKernelLoadStartModule("app0:/modules_psvita/libdeflt.suprx") at start-up and retries forever when it
 # fails (black screen). These globs make the pipeline recompile modules_psvita/*.suprx (libdeflt, libmd5) and bin/*.self
 # with the game, so the call succeeds. Needs app0/modules_psvita/*.suprx.elf (vitarecomp add decrypts them).
 LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
-RUN_ENV = "RECOMP_SRGB=1 RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60,120"
+RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60"
 TEST_FRAMES = 600
 
 # sha256 of eboot.bin.elf: measured from the eboot.bin in the owner's copy (PFS + SELF decrypted, SELF digest verified).
