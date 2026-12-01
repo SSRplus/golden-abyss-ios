@@ -617,6 +617,24 @@ void recomp_unimplemented(Cpu *c, uint32_t addr) {
 	fprintf(stderr, "unimplemented instruction at %#x (lr %#x)\n", addr, c->r[14]);
 	snprintf(gaps_stop, sizeof gaps_stop, "an instruction the recompiler doesn't translate, at %#x", addr);
 	if (*hle_last_format) fprintf(stderr, "last formatted string: %s\n", hle_last_format);
+	{	/* the registers at the halt (a game's own assert ends in a bkpt: r0.. hold what it just compared), and what the
+		 * ones that point into the guest heap point at -- the state the game was in, for the log */
+		fprintf(stderr, "  regs:"); for (int i = 0; i < 16; i++) fprintf(stderr, " r%d=%08x", i, c->r[i]); fprintf(stderr, "\n");
+		uint32_t seen[16]; int ns = 0;
+		for (int i = 0; i < 13; i++) {
+			uint32_t v = c->r[i]; int dup = 0;
+			if (v < 0x10000000u || v >= 0x30000000u) continue;
+			for (int k = 0; k < ns; k++) if (seen[k] == v) dup = 1;
+			if (dup || ns >= 16) continue;
+			seen[ns++] = v;
+			fprintf(stderr, "  [r%d=%08x]:", i, v);
+			for (int w = 0; w < 40; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * w));
+			fprintf(stderr, "\n");
+		}
+		uint32_t sp = c->r[13]; fprintf(stderr, "  stack:");
+		for (int w = 0; w < 48; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(sp + 4 * w));
+		fprintf(stderr, "\n");
+	}
 	summary("stopped"); exit(2);
 }
 
@@ -700,6 +718,24 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 	if (sf) { fprintf(sf, "%#x %s\n", addr & ~1u, thumb ? "thumb" : "arm"); fclose(sf); }
 	snprintf(gaps_stop, sizeof gaps_stop, "a jump to %#x, code the analysis missed (taken as a function on the next build)", addr);
 	if (*hle_last_format) fprintf(stderr, "last formatted string: %s\n", hle_last_format);
+	{	/* the registers at the halt (a game's own assert ends in a bkpt: r0.. hold what it just compared), and what the
+		 * ones that point into the guest heap point at -- the state the game was in, for the log */
+		fprintf(stderr, "  regs:"); for (int i = 0; i < 16; i++) fprintf(stderr, " r%d=%08x", i, c->r[i]); fprintf(stderr, "\n");
+		uint32_t seen[16]; int ns = 0;
+		for (int i = 0; i < 13; i++) {
+			uint32_t v = c->r[i]; int dup = 0;
+			if (v < 0x10000000u || v >= 0x30000000u) continue;
+			for (int k = 0; k < ns; k++) if (seen[k] == v) dup = 1;
+			if (dup || ns >= 16) continue;
+			seen[ns++] = v;
+			fprintf(stderr, "  [r%d=%08x]:", i, v);
+			for (int w = 0; w < 40; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * w));
+			fprintf(stderr, "\n");
+		}
+		uint32_t sp = c->r[13]; fprintf(stderr, "  stack:");
+		for (int w = 0; w < 48; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(sp + 4 * w));
+		fprintf(stderr, "\n");
+	}
 	summary("stopped"); exit(2);
 }
 
