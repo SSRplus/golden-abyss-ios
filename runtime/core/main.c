@@ -620,7 +620,7 @@ void recomp_unimplemented(Cpu *c, uint32_t addr) {
 	{	/* the registers at the halt (a game's own assert ends in a bkpt: r0.. hold what it just compared), and what the
 		 * ones that point into the guest heap point at -- the state the game was in, for the log */
 		fprintf(stderr, "  regs:"); for (int i = 0; i < 16; i++) fprintf(stderr, " r%d=%08x", i, c->r[i]); fprintf(stderr, "\n");
-		uint32_t seen[16]; int ns = 0;
+		uint32_t seen[48]; int ns = 0;
 		for (int i = 0; i < 13; i++) {
 			uint32_t v = c->r[i]; int dup = 0;
 			if (v < 0x10000000u || v >= 0x30000000u) continue;
@@ -630,6 +630,21 @@ void recomp_unimplemented(Cpu *c, uint32_t addr) {
 			fprintf(stderr, "  [r%d=%08x]:", i, v);
 			for (int w = 0; w < 40; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * w));
 			fprintf(stderr, "\n");
+		}
+		/* one level down: the objects that r8/r10/r11 (the game's args and task data) hold pointers to -- the parent task in
+		 * particular (its Proc field is what the assert compares) */
+		for (int ri = 8; ri <= 11; ri++) {
+			uint32_t b = c->r[ri]; if (b < 0x10000000u || b >= 0x30000000u) continue;
+			for (int w = 0; w < 24; w++) {
+				uint32_t v = *(uint32_t *)G(b + 4 * w), dup = 0;
+				if (v < 0x10000000u || v >= 0x30000000u || (v >= 0x10000000u && v < 0x10200000u)) continue;
+				for (int k = 0; k < ns; k++) if (seen[k] == v) dup = 1;
+				if (dup || ns >= 40) continue;
+				seen[ns++] = v;
+				fprintf(stderr, "  [r%d+%#x -> %08x]:", ri, 4 * w, v);
+				for (int x = 0; x < 40; x++) fprintf(stderr, "%s%08x", x % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * x));
+				fprintf(stderr, "\n");
+			}
 		}
 		uint32_t sp = c->r[13]; fprintf(stderr, "  stack:");
 		for (int w = 0; w < 48; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(sp + 4 * w));
@@ -721,7 +736,7 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 	{	/* the registers at the halt (a game's own assert ends in a bkpt: r0.. hold what it just compared), and what the
 		 * ones that point into the guest heap point at -- the state the game was in, for the log */
 		fprintf(stderr, "  regs:"); for (int i = 0; i < 16; i++) fprintf(stderr, " r%d=%08x", i, c->r[i]); fprintf(stderr, "\n");
-		uint32_t seen[16]; int ns = 0;
+		uint32_t seen[48]; int ns = 0;
 		for (int i = 0; i < 13; i++) {
 			uint32_t v = c->r[i]; int dup = 0;
 			if (v < 0x10000000u || v >= 0x30000000u) continue;
@@ -731,6 +746,21 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 			fprintf(stderr, "  [r%d=%08x]:", i, v);
 			for (int w = 0; w < 40; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * w));
 			fprintf(stderr, "\n");
+		}
+		/* one level down: the objects that r8/r10/r11 (the game's args and task data) hold pointers to -- the parent task in
+		 * particular (its Proc field is what the assert compares) */
+		for (int ri = 8; ri <= 11; ri++) {
+			uint32_t b = c->r[ri]; if (b < 0x10000000u || b >= 0x30000000u) continue;
+			for (int w = 0; w < 24; w++) {
+				uint32_t v = *(uint32_t *)G(b + 4 * w), dup = 0;
+				if (v < 0x10000000u || v >= 0x30000000u || (v >= 0x10000000u && v < 0x10200000u)) continue;
+				for (int k = 0; k < ns; k++) if (seen[k] == v) dup = 1;
+				if (dup || ns >= 40) continue;
+				seen[ns++] = v;
+				fprintf(stderr, "  [r%d+%#x -> %08x]:", ri, 4 * w, v);
+				for (int x = 0; x < 40; x++) fprintf(stderr, "%s%08x", x % 8 ? " " : "\n    ", *(uint32_t *)G(v + 4 * x));
+				fprintf(stderr, "\n");
+			}
 		}
 		uint32_t sp = c->r[13]; fprintf(stderr, "  stack:");
 		for (int w = 0; w < 48; w++) fprintf(stderr, "%s%08x", w % 8 ? " " : "\n    ", *(uint32_t *)G(sp + 4 * w));
