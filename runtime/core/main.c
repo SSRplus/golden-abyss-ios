@@ -1078,7 +1078,7 @@ static void ios_bootstrap(int *argc, char ***argv) {
 		freopen(logp, "a", stderr);
 		setvbuf(stderr, NULL, _IOLBF, 0);
 	}
-	fprintf(stderr, "=== Nativ iOS: bundle %s, sandbox %s ===\n", base ? base : "(none)", work[0] ? work : "(none)");
+	fprintf(stderr, "=== Nativ iOS: bundle %s, sandbox %s ===\n=== runtime built %s %s, import-stub patch on ===\n", base ? base : "(none)", work[0] ? work : "(none)", __DATE__, __TIME__);
 	if (!base || !work[0]) { *argc = 1; return; }   /* nothing can be resolved: main() reports usage */
 
 	/* Documents/Nativ/env.txt: NAME=VALUE lines, set before anything reads them. The phone has no way to pass
