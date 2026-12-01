@@ -769,6 +769,33 @@ void recomp_missed_jump(Cpu *c, uint32_t addr, int thumb) {
 	summary("stopped"); exit(2);
 }
 
+/* The console's loader writes every import stub of a module as the three instructions "movw ip, #lo; movt ip, #hi; bx ip"
+ * (and a zero word) that lead to the function it resolved to. The game reads them back: a task or callback pointer it was
+ * handed through a module's import stub is decoded to the real function before it is stored (God Eater 2's task system,
+ * sub_8100ae34, so that a task made by one module compares equal to the function of another -- its save task's check
+ * "pSaveTask->Proc == saveTask" fails on the raw stub address, which is what ended every Continue). The images keep the
+ * placeholder the pipeline gave the stubs (mvn r0,#0; bx lr), so the same words are written here: to the export the
+ * stub's name resolves to, or (an import only the host implements) to the stub's own address, which a call still resolves
+ * as an import. Done for the segments of images from index `from` on, once their exports are registered. */
+static void patch_import_stubs(int from) {
+	int patched = 0;
+	for (int i = from; i < nseg; i++) {
+		for (uint32_t a = (seg_lo[i] + 3) & ~3u; a + 16 <= seg_hi[i]; a += 4) {
+			uint32_t *w = (uint32_t *)G(a);
+			if (w[0] != 0xe3e00000u || w[1] != 0xe12fff1eu || w[2] != 0xe1a00000u || w[3] != 0) continue;   /* mvn r0,#0; bx lr; nop; 0 */
+			const char *n = import_name_any(a);
+			if (!n) continue;
+			uint32_t t = gxm_boundary(n) || !strcmp(n, "__tls_get_addr") ? 0 : export_addr(n);
+			if (!t) t = a;
+			w[0] = 0xe300c000u | ((t & 0xffffu) >> 12 << 16) | (t & 0xfffu);
+			w[1] = 0xe340c000u | ((t >> 16) >> 12 << 16) | ((t >> 16) & 0xfffu);
+			w[2] = 0xe12fff1cu;
+			patched++;
+		}
+	}
+	fprintf(stderr, "import stubs written as movw/movt/bx: %d\n", patched);
+}
+
 static uint32_t module_starts[16];
 static int nmodule_starts;
 /* an image file's segments into guest memory and its records registered. ondemand (modload.c): a game module loaded
@@ -779,7 +806,7 @@ static int load_image_ex(const char *path, int ondemand, uint32_t *start, uint32
 	if (!f) { perror(path); if (ondemand) return -1; exit(1); }
 	char magic[4]; uint32_t n;
 	if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "VRIM", 4) || fread(&n, 4, 1, f) != 1) { fprintf(stderr, "%s: not an image\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
-	uint32_t l = 0xffffffffu, h_ = 0;
+	uint32_t l = 0xffffffffu, h_ = 0; int seg_from = nseg;
 	for (uint32_t i = 0; i < n; i++) {
 		uint32_t h[3];
 		if (fread(h, 4, 3, f) != 3) { fprintf(stderr, "%s: truncated\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
@@ -842,6 +869,7 @@ static int load_image_ex(const char *path, int ondemand, uint32_t *start, uint32
 		} else break;
 	}
 	fclose(f);
+	if (ondemand) patch_import_stubs(seg_from);
 	return 0;
 }
 static void load_image(const char *path) { load_image_ex(path, 0, 0, 0, 0, 0); }
@@ -1248,6 +1276,7 @@ int main(int argc, char **argv) {
 		char list[4096]; snprintf(list, sizeof list, "%s", getenv("RECOMP_MODULES"));
 		for (char *p = strtok(list, ","); p; p = strtok(0, ",")) load_image(p);
 	}
+	patch_import_stubs(0);   /* (every start-up image's exports are registered now) */
 	game_entry = strtoul(argv[2], 0, 16);
 	if (!guest_lookup(game_entry & ~1u)) { fprintf(stderr, "%#x is not a recompiled function\n", game_entry); return 1; }
 	window_run(game, 0);   /* window.c: on its own thread with a window, or right here headless */
