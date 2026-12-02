@@ -845,10 +845,11 @@ def discover(an, todo, entries, fn_seen, strong, entry_set, stubs, pointer_seeds
         a, arm = todo.pop()
         if a in entries or a in stubs:
             continue
-        if (a, arm) in pointer_seeds and not an.looks_like_code(a, arm):
+        if (a, arm) in pointer_seeds and a not in strong and not an.looks_like_code(a, arm):
             continue
         r = an.function(a, arm, entry_set)
-        if r is None or ((a, arm) in pointer_seeds and not an.clean):   # a weak candidate must decode cleanly
+        # a weak candidate must decode cleanly; one a run observed being called (strong) is a real entry
+        if r is None or ((a, arm) in pointer_seeds and a not in strong and not an.clean):
             continue
         seen, calls, ranges, pointers = r
         entries[a] = arm
