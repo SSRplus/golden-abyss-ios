@@ -389,10 +389,10 @@ class Analyser:
         cur, off, k = mem.index, 0, len(prev) - 1
         while k >= 0:   # back through the adjustments to the switch value
             p = prev[k]; ops = p.operands
-            if p.mnemonic.split(".")[0] in ("sub", "subs") and len(ops) == 3 and ops[0].type == ARM_OP_REG and ops[0].reg == cur \
+            if p.mnemonic.split(".")[0] in ("sub", "subs", "subw") and len(ops) == 3 and ops[0].type == ARM_OP_REG and ops[0].reg == cur \
                     and ops[1].type == ARM_OP_REG and ops[2].type == ARM_OP_IMM:
                 off += ops[2].imm; cur = ops[1].reg; k -= 1; continue
-            if p.mnemonic.split(".")[0] in ("add", "adds") and len(ops) == 3 and ops[0].type == ARM_OP_REG and ops[0].reg == cur \
+            if p.mnemonic.split(".")[0] in ("add", "adds", "addw") and len(ops) == 3 and ops[0].type == ARM_OP_REG and ops[0].reg == cur \
                     and ops[1].type == ARM_OP_REG and ops[2].type == ARM_OP_IMM:
                 off -= ops[2].imm; cur = ops[1].reg; k -= 1; continue
             break
