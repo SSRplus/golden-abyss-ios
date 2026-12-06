@@ -25,6 +25,6 @@ static inline int audio_pace_reserve(int margin, int device_bytes, int minimum_b
  * Prime again when the queue is empty; stable rate playback refills the reserve as calls resume. */
 static inline int audio_pace_padding(int queued, int delay, int frame_bytes, int use_reserve) {
 	return queued >= 0 && queued < delay && (!use_reserve || queued == 0)
-		       ? (delay - queued) / frame_bytes * frame_bytes : 0;
+	       ? (delay - queued) / frame_bytes * frame_bytes : 0;
 }
 #endif
