@@ -18,6 +18,17 @@ enum {
 };
 enum { TY_U8, TY_S8, TY_O8, TY_U16, TY_S16, TY_F16, TY_F32, TY_C10, TY_U32, TY_S32 };
 
+/* Bounds for unscaled VPCK from float to a narrow integer lane. O8's encoding is unknown. */
+static inline int usse_vpck_int_bounds(int type, float *lo, float *hi) {
+	switch (type) {
+	case TY_U8: *lo = 0.0f; *hi = 255.0f; return 1;
+	case TY_S8: *lo = -128.0f; *hi = 127.0f; return 1;
+	case TY_U16: *lo = 0.0f; *hi = 65535.0f; return 1;
+	case TY_S16: *lo = -32768.0f; *hi = 32767.0f; return 1;
+	default: return 0;
+	}
+}
+
 typedef struct {
 	uint8_t bank, type, negabs;   /* negabs: bit0 neg, bit1 abs */
 	uint8_t swiz[4];                /* 0 x,1 y,2 z,3 w,4 '0',5 '1',6 '2',7 'H' */
