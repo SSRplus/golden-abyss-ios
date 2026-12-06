@@ -22,6 +22,13 @@ extern void *SDL_METAL_TextureHandle(SDL_GPUTexture *texture);
 extern void *SDL_METAL_DeviceHandle(SDL_GPUDevice *device);
 extern void *SDL_METAL_CommandBufferHandle(SDL_GPUCommandBuffer *commandBuffer);
 
+// Query the same Metal device SDL uses for the game textures.
+int ios_gpu_supports_float32_filtering(SDL_GPUDevice *gpu)
+{
+    id<MTLDevice> dev = (__bridge id<MTLDevice>)SDL_METAL_DeviceHandle(gpu);
+    return dev.supports32BitFloatFiltering;
+}
+
 static id<MTLDevice> fxdev = nil;
 static id<MTLFXSpatialScaler> fxscaler = nil;
 static SDL_GPUTexture *fxout = nil;

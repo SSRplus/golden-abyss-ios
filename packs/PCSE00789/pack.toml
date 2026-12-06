@@ -7,7 +7,7 @@ FUNCTION_SEEDS = "0xc50002f6:thumb 0xc500031a:thumb 0xc500033e:thumb 0xc5000362:
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
 ##
 LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
-RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60 RECOMP_LOG_IMPORTS=sceAppUtil,sceIo,GetProcessTitleId,GetOpenPsId,god_,main_"
+RUN_ENV = "RECOMP_ASPECT_HOOK=1 RECOMP_HUD_DRAWS=2d RECOMP_FRAME_RATES=30,60 RECOMP_SHADER_PREP_DEFAULT=0 RECOMP_GPU_SKIP_PENDING=0 RECOMP_LOG_IMPORTS=sceAppUtil,sceIo,GetProcessTitleId,GetOpenPsId,god_,main_"
 TEST_FRAMES = 600
 
 # sha256 of eboot.bin.elf: measured from the eboot.bin in the owner's copy (PFS + SELF decrypted, SELF digest verified).

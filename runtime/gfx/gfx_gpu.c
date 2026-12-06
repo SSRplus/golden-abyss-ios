@@ -1326,7 +1326,7 @@ decode:
 	if (!e->tex) {
 		SDL_GPUTextureCreateInfo tci = { .type = cube ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, .format = wide ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
 			.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER, .width = t->width, .height = t->height, .layer_count_or_depth = (Uint32)layers, .num_levels = (Uint32)levels, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
-		e->tex = SDL_CreateGPUTexture(gpu(), &tci);
+		e->tex = SDL_CreateGPUTexture(gpu(), &tci); e->vfmt = tci.format;
 		if (!e->tex) { fprintf(stderr, "    gpu: texture %ux%u fmt %#x layout %d: SDL_CreateGPUTexture failed: %s\n", t->width, t->height, t->format, e->layout, SDL_GetError()); return; }
 	}
 	{	/* through the staging ring: each level decoded straight into it */
@@ -4088,7 +4088,7 @@ static void view_swz_stored(uint32_t tgt_fmt, uint32_t swz[4]) {
 	for (int k = 0; k < 4; k++) if (swz[k] < 4) swz[k] = e[swz[k]];
 }
 /* which decode the view shader runs for a target's format read by a texture's base format (-1: none known); tex_bpp: the texture's bytes per texel */
-static int view_mode(uint32_t tgt_fmt, const GfxTexture *tex, uint32_t *tex_bpp, uint32_t swz[4]) {
+static int view_mode(uint32_t tgt_fmt, int tgt_kind, const GfxTexture *tex, uint32_t *tex_bpp, uint32_t swz[4]) {
 	uint32_t tb = tgt_fmt & 0xF1800000u, xb = tex->format & 0xff000000u, sw = (tex->format >> 12) & 7;
 	*tex_bpp = 4;
 	/* gfx_soft.c's apply_swizzle, as component selectors: four-component formats permute, one-component
@@ -4119,23 +4119,38 @@ static int view_mode(uint32_t tgt_fmt, const GfxTexture *tex, uint32_t *tex_bpp,
 		view_swz_stored(tgt_fmt, swz); return 0;
 	case 0x21000000u: return xb == 0x1a000000u ? 1 : -1;                                        /* F11F11F10 as F11F11F10 */
 	case 0x41000000u: return xb == 0x9a000000u ? 2 : -1;                                        /* U2F10F10F10 as U2F10F10F10 */
-	case 0x11000000u: return xb == 0x0c000000u ? 3 : xb == 0x0d000000u ? 4 : -1;                /* F32F32 as U8U8U8U8 / S8S8S8S8 bytes */
+	case 0x11000000u:
+		if (tgt_kind == TK_F32 && xb == 0x1e000000u) {
+			*tex_bpp = 8; swz[2] = 4; swz[3] = 5; return 0;   /* matching F32F32: (r,g,0,1) */
+		}
+		return xb == 0x0c000000u ? 3 : xb == 0x0d000000u ? 4 : -1;   /* F32F32 as bytes */
 	case 0x00000000u:                                                                          /* U8U8U8U8 as U8U8U8U8 (a sub-rectangle; the exact case binds the target itself) */
 		if (xb != 0x0c000000u) return -1;
 		view_swz_stored(tgt_fmt, swz); return 0;
 	}
 	return -1;
 }
+/* A direct RG32F bind has the same channels, shape, stride and layout as the guest texture. */
+static int exact_float_pair(const TargetEntry *t, const GfxTexture *tex) {
+	return t->kind == TK_F32 && (t->format & 0xF1800000u) == 0x11000000u &&
+	       t->type == 0 && ((tex->u_mode >> 4) & 3) == 0 &&
+	       (tex->format & 0xff007000u) == 0x1e000000u && gfx_texture_levels(tex) == 1 &&
+	       t->addr == tex->data && t->width == tex->width && t->height == tex->height &&
+	       ((tex->format & 0xfff) ? (tex->format & 0xfff) : ((tex->width + 7u) & ~7u)) == t->width;
+}
 /* the texture's addressing of the target's memory as a source-pixel mapping (ViewU), or 0 when the layouts don't line up */
 static int view_mapping(uint32_t tgt_addr, uint32_t tgt_stride, uint32_t tgt_w, uint32_t tgt_h, int tgt_type, uint32_t tgt_bpp, const GfxTexture *tex, uint32_t tex_bpp, int sx, int sy, ViewU *u, int past_end) {   /* sx, sy: the source's scale; past_end: the texture may run on past the target (the shader repeats its last row) */
 	int layout = (tex->u_mode >> 4) & 3;
 	if (gfx_texture_levels(tex) != 1) return 0;   /* a mip chain past the view's own level isn't the target's */
 	uint32_t swz[4]; memcpy(swz, u->swz, sizeof swz);   /* set by view_mode before this */
-	*u = (ViewU){ tex->data - tgt_addr, 0, tgt_stride, tex_bpp, tgt_bpp, 0, tgt_w, tgt_h, { swz[0], swz[1], swz[2], swz[3] }, (uint32_t)sx, (uint32_t)sy, 0, 0 };
+	*u = (ViewU){ tex->data - tgt_addr, 0, tgt_stride, tex_bpp, tgt_bpp, 0, tgt_w, tgt_h, { swz[0], swz[1], swz[2], swz[3] }, (uint32_t)sx, (uint32_t)sy, 0, 0, 0 };
 	if (layout == 0 && tgt_type == 0) {   /* linear rows over linear rows, at any offset and stride */
 		u->tex_stride = (tex->format & 0xfff) ? (tex->format & 0xfff) : ((tex->width + 7u) & ~7u);
 		uint64_t end = (uint64_t)u->off_bytes + ((uint64_t)(tex->height - 1) * u->tex_stride + tex->width) * tex_bpp;
-		return past_end || end <= (uint64_t)tgt_stride * tgt_h * tgt_bpp + tgt_bpp;   /* +1 pixel: a byte view at +4 of an F32F32 target ends one word past it (the shader clamps that read) */
+		uint64_t size = (uint64_t)tgt_stride * tgt_h * tgt_bpp;
+		/* A float-pair view must start on both source words and stay within the surface. */
+		if ((tex->format >> 24) == 0x1e) return u->off_bytes % 8 == 0 && end <= size;
+		return past_end || end <= size + tgt_bpp;   /* +1 pixel: a byte view at +4 of an F32F32 target ends one word past it (the shader clamps that read) */
 	}
 	if (u->off_bytes || tex->height > tgt_h || tex_bpp != tgt_bpp) return 0;
 	if (layout == 2 && tgt_type == 1 && ((tex->width + 31u) & ~31u) == tgt_stride) { u->tex_stride = tgt_stride; return 1; }   /* the same 32x32 tiling (the target's width here is its stride, a whole number of tiles): identity */
@@ -4285,6 +4300,12 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
 	const int snap2 = snap && scene_snap == 2 && best == scene_entry && best->snap && !dbest;   /* the starting pixels in the GPU snapshot */
 	if (snap && !snap2) { if (scene_snap == 2) snap_to_guest(scene_entry); goto guest; }
 	if (best && !dbest && best->kind != TK_RAW && gfx_texture_levels(tex) > 1 && !no_views()) { TexEntry *mv = mip_view(tex, best, snap2 ? best->snap : 0, snap2 ? best->snap_gen : 0); if (mv) return mv; }   /* every level a GPU target (the transfer chain's) */
+	/* GE2RB samples its F32F32 scene as a texture. Bind an exact RG32F match directly to retain
+	 * both words and avoid a readback or an extra fullscreen write. */
+	if (best && best != scene_entry && !snap && (!dbest || best->gen > dbest->gen) &&
+	    exact_float_pair(best, tex) && f32_rg() && !no_views() && !getenv("RECOMP_GPU_DEBUG_NO_RTT")) {
+		*exact = best; return 0;
+	}
 	if (ex && !snap2 && (!dbest || best->gen > dbest->gen) && !getenv("RECOMP_GPU_DEBUG_NO_RTT")) {
 		if (best == scene_entry) batch_flush("scene target sampled");   /* sampled while it is the attachment (undefined either way): at least after the draws before it */
 		*exact = best; return 0;
@@ -4310,7 +4331,7 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
 		} else if (best) {
 			/* a raw-word target holds its two words as an F32F32 target does (R32G32): read as bytes by the same view
 			 * (Resistance's lighting reads its G-buffer as U8U8U8U8 at twice the width), as halves by none (guest memory) */
-			uint32_t tex_bpp; int mode = view_mode(best->kind == TK_RAW ? 0x11000000u : best->format, tex, &tex_bpp, u.swz);
+			uint32_t tex_bpp; int mode = view_mode(best->kind == TK_RAW ? 0x11000000u : best->format, best->kind, tex, &tex_bpp, u.swz);
 			GfxTarget tg = target_entry_as_gfx(best);
 			/* an sRGB target: the view pass reads decoded values. Mode 0 (U8U8U8U8 as U8U8U8U8, a sub-rectangle) passes them on
 			 * -- into an sRGB view texture (re-encoded to the same bytes) or RGBA32F (kept decoded) -- and the draw's shader treats
@@ -4418,8 +4439,21 @@ static void bind_unit(const GfxTexture *tex, int unit, SDL_GPUTextureSamplerBind
 		if (!tg && st) *srgb_enc |= 1u << unit;
 	}
 	if (trace_sync() && tex) fprintf(stderr, "gpu trace: draw %u %s %#x slot %d unit %d tex %#x fmt %#x %ux%u u%#x -> %s%s\n", n_gpu_draws, stage, prog, slot, unit, tex->data, tex->format, tex->width, tex->height, tex->u_mode, src_target ? "target" : te && te->view_src ? "view" : te ? "texture" : "dummy", te && !te->view_src && tex_wide(tex->format) ? " (wide)" : "");
-	b->sampler = te ? tex_sampler(te, tex->min_filter, tex->mag_filter, tex->u_mode & 15, tex->v_mode & 15, (int)GFX_TEX_MIP_LINEAR(tex->format))
-	                : tex_sampler(&textures[0], tex ? tex->min_filter : 0, tex ? tex->mag_filter : 0, tex ? (tex->u_mode & 15) : 2, tex ? (tex->v_mode & 15) : 2, tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0);
+	int minf = tex ? tex->min_filter : 0, magf = tex ? tex->mag_filter : 0;
+	int miplin = tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0;
+#ifdef SDL_PLATFORM_IOS
+	if (minf || magf || miplin) {
+		SDL_GPUTextureFormat fmt = src_target ? kind_format(src_target->kind) : te ? te->vfmt : SDL_GPU_TEXTUREFORMAT_INVALID;
+		if (fmt == SDL_GPU_TEXTUREFORMAT_R32_FLOAT || fmt == SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT || fmt == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT) {
+			extern int ios_gpu_supports_float32_filtering(SDL_GPUDevice *device);
+			static int filter32 = -1;
+			if (filter32 < 0) filter32 = ios_gpu_supports_float32_filtering(gpu());
+			if (!filter32) minf = magf = miplin = 0;
+		}
+	}
+#endif
+	b->sampler = tex_sampler(te ? te : &textures[0], minf, magf,
+	                         tex ? tex->u_mode & 15 : 2, tex ? tex->v_mode & 15 : 2, miplin);
 }
 /* ---------------------------------------------------------------- the draw batch
  * A scene's draws go to the GPU together: gfx_gpu_draw packs each draw's vertex records and indices
@@ -5354,7 +5388,16 @@ static void async_skip(const GfxDraw *d, const char *why) {   /* gpu_async: the 
  * And only while the target still holds its own last frame: a scene that began by taking over another target's bytes at the
  * same memory (target_alias_sync: the same surface under another format of the same pixel size) would show those as its
  * own picture. Such a scene's draws wait too. */
-static int skip_lossless(void) { return scene_entry && !scene_entry->alias_in && scene_entry->prev_drawn_frame && scene_entry->prev_drawn_frame + 1 >= scene_entry->drawn_frame; }
+static int skip_lossless(void) {
+	static int enabled = -1;
+	if (enabled < 0) {
+		const char *e = getenv("RECOMP_GPU_SKIP_PENDING");
+		enabled = !(e && !strcmp(e, "0"));
+	}
+	/* A frequently redrawn surface can still contain UI or lighting passes that must run every frame. */
+	return enabled && scene_entry && !scene_entry->alias_in && scene_entry->prev_drawn_frame &&
+	       scene_entry->prev_drawn_frame + 1 >= scene_entry->drawn_frame;
+}
 static uint64_t build_wait_since;   /* (atomic) when the render thread began waiting for a build (SDL_GetTicksNS), 0 none: gfx_gpu_build_status */
 static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burst of short ones (a level's first load) adds up too */
 static void build_wait(const int *pending) {
@@ -5855,14 +5898,19 @@ static int prep_state;   /* (under the renderer lock; read by the overlay withou
 static int prep_total, prep_reserve = -1, prep_said, prep_full, prep_predicting;
 static uint64_t prep_t0, prep_first, prep_rate_t, prep_rate_milli; static uint32_t prep_rate_n; static double prep_rate;
 static int prep_force(void) { static int v = -2; if (v == -2) { const char *e = getenv("RECOMP_SHADER_PREP"); v = e && *e ? atoi(e) : -1; } return v; }
+int gfx_gpu_shader_prep_default(void) {
+	const char *e = getenv("RECOMP_SHADER_PREP_DEFAULT");
+	if (e && e[0] >= '0' && e[0] <= '2' && !e[1]) return e[0] - '0';
+#ifdef SDL_PLATFORM_IOS
+	return 2;
+#else
+	return 1;
+#endif
+}
 static int prep_mode(void) {
 	static int mode = -1;
 	if (mode < 0) {
-#ifdef SDL_PLATFORM_IOS
-		const int fallback = 2;
-#else
-		const int fallback = 1;
-#endif
+		int fallback = gfx_gpu_shader_prep_default();
 		mode = prep_force() >= 0 ? prep_force() : settings_int("shader_prep", fallback);
 		if (mode < 0 || mode > 2) mode = fallback;
 	}
@@ -6202,7 +6250,7 @@ void gfx_gpu_draw(const GfxDraw *d) {
 		if (!gpu_overlap()) { if (vs) build_wait(&vs->pending); if (fs) build_wait(&fs->pending); }   /* (gpu_overlap: the flush waits) */
 	}
 	if (!vs || !fs || (!shader_pending(vs) && !vs->ok) || (!shader_pending(fs) && !fs->ok)) { soft_fallback(d, "program not translated"); return; }   /* translator doesn't cover this pair yet */
-	/* the pipeline, before anything below touches the rings or the targets: a draw whose pipeline is still being built is skipped whole */
+	/* Resolve the pipeline before touching the rings or the targets. Required draws can be batched with their pipeline pending. */
 	/* ds_format 0 (an old capture, or a surface we never saw ourselves): both planes present, as before */
 	int ds_depth_ok = !scene_target.ds_data || (scene_target.ds_format & 0x00044000u) != 0;
 	int ds_stencil_ok = !scene_target.ds_data || (scene_target.ds_format & 0x00022000u) != 0;

@@ -938,6 +938,14 @@ static void emit_vpck(Gen *g, const UOp *op, int *ok) {
 			else if (!src_float && !dst_float) out = rawv;
 			else {
 				uint32_t fv = lane_to_float_spv(s, rawv, op->s1.type);
+				float lo, hi;
+				/* Clamp before inserting the low bits. Use raw bits to test NaN under Metal fast math. */
+				if (usse_vpck_int_bounds(op->dst.type, &lo, &hi)) {
+					uint32_t bits = result1(s, &s->func, SpvOpBitcast, t_uint(s), fv);
+					uint32_t magnitude = uop2(s, SpvOpBitwiseAnd, bits, c_uint(s, 0x7fffffffu));
+					uint32_t nan = result2(s, &s->func, SpvOpUGreaterThan, t_bool(s), magnitude, c_uint(s, 0x7f800000u));
+					fv = result3(s, &s->func, SpvOpSelect, t_float(s), nan, c_float(s, 0.0f), fclamp(s, fv, lo, hi));
+				}
 				out = dst_float ? float_to_lane_spv(s, fv, op->dst.type) : f_to_s(s, fv);
 			}
 			res[c] = out;

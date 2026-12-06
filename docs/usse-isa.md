@@ -589,7 +589,9 @@ Formats:
   results are clamped to ≥ −1 (C10 to ≥ −2). Float → integer clamps to [0,1] for unsigned, [−1,1]
   for signed and [−2,2] for C10, multiplies by the same constant and rounds to nearest.
 - **Raw conversions** (`scale = 0`): plain value conversion (`(float)int`, float → int
-  truncation).
+  truncation). VPCK to U8/S8/U16/S16 saturates to the destination range before truncating
+  and maps NaN to zero, following the fix for GE2RB postprocessing in
+  [Vita3K #4220](https://github.com/Vita3K/Vita3K/pull/4220).
 
 Swizzle channels can be literal constants: **0 → 0.0, 1 → 1.0, 2 → 2.0, H → 0.5** (for integer
 types, the same numbers as integers, with 0.5 truncating to 0).

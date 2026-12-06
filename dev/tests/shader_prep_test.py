@@ -9,6 +9,7 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import tomllib
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'runtime/gfx/gfx_gpu.c').read_text(encoding='utf-8')
@@ -101,6 +102,7 @@ int main(int argc,char **argv) {
     if (!strcmp(test,"lazy")) bq_workers=0;
     prediction=strcmp(test,"no-prediction")!=0;
     prep_begin();
+    if (!strcmp(test,"background")) assert(prep_mode()==0 && !prep_blocking());
     int done,total; double eta;
     if (prep_mode()==2 && window && asynchronous) {
         assert(prep_full && gfx_gpu_shader_prep(&done,&total,&eta)==1);
@@ -140,8 +142,53 @@ int main(int argc,char **argv) {
 '''
 )
 
+draw_policy = common + r'''
+#include "gfx.h"
+typedef struct {
+    uint32_t addr, format, width, height;
+    int kind, type, alias_in;
+    uint64_t prev_drawn_frame, drawn_frame;
+} TargetEntry;
+static TargetEntry scene, *scene_entry = &scene;
+enum { TK_U8, TK_F16, TK_F32, TK_U8S, TK_HDR10, TK_RAW };
+int gfx_texture_levels(const GfxTexture *t) { return 1 + (t->v_mode >> 4); }
+''' + section('typedef struct { uint32_t off_bytes, tex_stride,', 'static int batch_add_view(') + section(
+    'static void view_swz_stored(', 'static TexEntry *view_entry('
+) + section('static int skip_lossless(void)', 'static uint64_t build_wait_since') + r'''
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    scene.prev_drawn_frame = 1; scene.drawn_frame = 2;
+    assert(skip_lossless() == atoi(argv[1]));
+    scene.alias_in = 1;
+    assert(!skip_lossless());
+
+    scene = (TargetEntry){.addr=0x1000, .format=0x11000000, .width=960, .height=544, .kind=TK_F32};
+    GfxTexture t = {.data=scene.addr, .format=0x1e000000, .width=960, .height=544};
+    uint32_t bytes;
+    ViewU u;
+    assert(exact_float_pair(&scene, &t));
+    assert(view_mode(scene.format, scene.kind, &t, &bytes, u.swz) == 0);
+    assert(bytes == 8 && u.swz[0] == 0 && u.swz[1] == 1 && u.swz[2] == 4 && u.swz[3] == 5);
+    assert(view_mode(scene.format, TK_RAW, &t, &bytes, u.swz) < 0);
+    assert(view_mode(scene.format, scene.kind, &t, &bytes, u.swz) == 0);
+    t.data += 8;
+    assert(!exact_float_pair(&scene, &t));
+    assert(!view_mapping(scene.addr, scene.width, scene.width, scene.height, 0, 8, &t, bytes, 2, 2, &u, 0));
+    t.width -= 8;
+    assert(view_mapping(scene.addr, scene.width, scene.width, scene.height, 0, 8, &t, bytes, 2, 2, &u, 0));
+    t.data -= 4;
+    assert(!view_mapping(scene.addr, scene.width, scene.width, scene.height, 0, 8, &t, bytes, 2, 2, &u, 0));
+    t.data = scene.addr; t.width = 960; t.v_mode = 16;
+    assert(!exact_float_pair(&scene, &t));
+    t.v_mode = 0; t.format |= 512;
+    assert(!exact_float_pair(&scene, &t));
+    return 0;
+}
+'''
+
 environment = os.environ.copy()
-for key in ('RECOMP_SHADER_PREP', 'RECOMP_SHADER_PREP_SECS', 'RECOMP_SHADER_PREDICT_WORKERS', 'RECOMP_SHADER_LOADER'):
+for key in ('RECOMP_SHADER_PREP', 'RECOMP_SHADER_PREP_SECS', 'RECOMP_SHADER_PREDICT_WORKERS', 'RECOMP_SHADER_LOADER',
+            'RECOMP_SHADER_PREP_DEFAULT', 'RECOMP_GPU_SKIP_PENDING'):
     environment.pop(key, None)
 
 with tempfile.TemporaryDirectory(prefix='nativ-shader-prep-') as folder:
@@ -195,3 +242,13 @@ with tempfile.TemporaryDirectory(prefix='nativ-shader-prep-') as folder:
     subprocess.run([str(desktop), '-1', 'automatic'], env=environment, check=True)
     for forced, saved in ((0, 2), (1, 2), (2, 0)):
         subprocess.run([str(ios), str(saved), 'hold'], env={**environment, 'RECOMP_SHADER_PREP': str(forced)}, check=True)
+
+    with (root / "packs/PCSE00789/pack.toml").open("rb") as pack:
+        pack_run_env = dict(word.split("=", 1) for word in tomllib.load(pack)["RUN_ENV"].split())
+    pack_env = {**environment, **pack_run_env}
+    subprocess.run([str(ios), "-1", "background"], env=pack_env, check=True)
+    subprocess.run([str(ios), "2", "hold"], env=pack_env, check=True)
+    policy = compile_program("draw-policy", draw_policy)
+    subprocess.run([str(policy), "0"], env=pack_env, check=True)
+    subprocess.run([str(policy), "1"], env=environment, check=True)
+    print("PASS: GE2RB startup defaults, pending draws, and float-pair texture layouts")

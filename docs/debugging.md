@@ -147,6 +147,8 @@ Most of these turn one optimisation back to the slower path, for an A/B comparis
 | `RECOMP_GPU_HDR_RG11B10=1` | Store HDR lighting targets in a 4-byte format. Not usable: games read the alpha this format drops. |
 | `RECOMP_GPU_NO_PRESENT=1` | Present through guest memory instead of from the GPU texture. |
 | `RECOMP_SHADER_CACHE=<dir>\|0` | Where translated shaders are cached (default `shader_cache/` beside the game), or 0 for no cache. |
+| `RECOMP_SHADER_PREP_DEFAULT=0\|1\|2` | Default startup preparation: Background, Automatic, or Before Play. An explicit saved option or `RECOMP_SHADER_PREP` takes precedence. PCSE00789 defaults to Background. |
+| `RECOMP_GPU_SKIP_PENDING=0` | Keep draws that need a shader or pipeline still building. Compiles can overlap, but the batch waits before rendering those draws. PCSE00789 uses this to avoid displaying missing passes. |
 | `RECOMP_OSD_CPU=1` | Draw the F1 overlay on the CPU instead of with ImGui. |
 
 **Texture changes** are found by write-protecting the guest pages under cached textures (`runtime/gfx/guestwatch.c`):

@@ -30,6 +30,7 @@ extern int  window_touchpad_rstick(void);
 extern int  settings_int(const char *key, int dflt);
 extern void settings_set_int(const char *key, int value);
 extern void settings_save(void);
+extern int  gfx_gpu_shader_prep_default(void);
 extern int  gfx_gpu_render_scale_max(void); extern int gfx_gpu_render_scale_wanted(void); extern void gfx_gpu_render_scale_request(int n);
 extern int  overlay_game_paused(void); extern void overlay_set_paused(int on); extern void overlay_open(void);
 extern float overlay_volume(void); extern void overlay_set_volume(float v);
@@ -816,8 +817,9 @@ static void cfg_page_display(void) {
 static void cfg_page_performance(void) {
 	cfg_head("Startup");
 	{
-		int mode = settings_int("shader_prep", 2);
-		if (mode < 0 || mode > 2) mode = 2;
+		int fallback = gfx_gpu_shader_prep_default();
+		int mode = settings_int("shader_prep", fallback);
+		if (mode < 0 || mode > 2) mode = fallback;
 		CfgRow *r = cfg_segrow("Shader preparation", @[@"Background", @"Automatic", @"Before Play"], mode, ^(int value) {
 			settings_set_int("shader_prep", value); settings_save();
 		});
