@@ -962,7 +962,12 @@ static void exec_vpck(Ctx *cx, const UOp *op) {
 			uint32_t outraw;
 			if (op->sub) { float fv = lane_to_float_norm(rawv, op->s1.type); outraw = float_to_lane_norm(fv, op->dst.type); }
 			else if (!is_src_float && !is_dst_float) outraw = rawv;
-			else { float fv = lane_to_float(rawv, op->s1.type); outraw = is_dst_float ? float_to_lane(fv, op->dst.type) : (uint32_t)(int32_t)fv; }
+			else {
+				float fv = lane_to_float(rawv, op->s1.type), lo, hi;
+				if (usse_vpck_int_bounds(op->dst.type, &lo, &hi))
+					fv = fminf(fmaxf(isnan(fv) ? 0.0f : fv, lo), hi);
+				outraw = is_dst_float ? float_to_lane(fv, op->dst.type) : (uint32_t)(int32_t)fv;
+			}
 			write_raw_lane(cx, &op->dst, offd, c, outraw);
 		}
 	}
@@ -1315,6 +1320,8 @@ void usse_vdual_decode(const UOp *op, UsseDual *v) {
 	else if (n1 == 2 && n2 == 1) s2[0] = src_config == 0 ? A : src_config == 1 ? B : U;
 	else if (n1 == 2 && n2 == 2) { if (src_config == 0) { s2[0] = A; s2[1] = C; } else if (src_config == 1) { s2[0] = B; s2[1] = C; } else { s2[0] = C; s2[1] = U; } }
 	else if (n1 == 3 && n2 == 1) s2[0] = src_config == 0 ? A : src_config == 1 ? B : src_config == 2 ? C : U;
+	else if (n1 == 3 && n2 == 2) { if (src_config == 0) { s2[0] = A; s2[1] = C; } else if (src_config == 1) { s2[0] = B; s2[1] = C; } else { s2[0] = C; s2[1] = U; } }
+	else if (n1 == 3 && n2 == 3) { if (src_config == 0) { s2[0] = A; s2[1] = C; s2[2] = U; } else if (src_config == 1) { s2[0] = B; s2[1] = C; s2[2] = U; } else if (src_config == 2) { s2[0] = A; s2[1] = C; s2[2] = B; } else { s2[0] = A; s2[1] = C; s2[2] = U; } }
 	int us_reader = -1;   /* the op that reads US (the layouts give it to one op at most) */
 	for (int k = 0; k < 3; k++) { if (s1[k] == U) us_reader = op1; if (s2[k] == U) us_reader = op2; }
 	UOperand *US = &v->src[U], *I0 = &v->src[A], *I1 = &v->src[B], *I2 = &v->src[C];
@@ -1349,7 +1356,7 @@ void usse_vdual_decode(const UOp *op, UsseDual *v) {
 	 * it (a vertex's UV attribute, its position terms): the level's geometry came out a slab of garbage on the
 	 * interpreter. With this the interpreter draws the ISA lobby, and the other games' gate frames are unchanged.
 	 * RECOMP_VDUAL_MASKS=old: the previous reading, to compare. */
-	{	static int old = -1; if (old < 0) { const char *e = getenv("RECOMP_VDUAL_MASKS"); old = e && !strcmp(e, "old"); }
+	{static int old = -1; if (old < 0) { const char *e = getenv("RECOMP_VDUAL_MASKS"); old = e && !strcmp(e, "old"); }
 		if (!old) {
 			int f16m = type == TY_F16;
 			int uop = prim_ustore ? op1 : op2, umask = du_vec_store(uop) ? (f16m ? 0xF : 0x3) : (f16m ? 0x3 : 0x1);
@@ -1467,7 +1474,7 @@ static void run_program(Ctx *cx, const UOp *code, int n, int entry) {
 		cx->staging = 1; cx->cur_rep = 0; cx->nst = 0;
 		if (pred_true(cx, op)) exec_instruction(cx, op);
 		stage_commit(cx); cx->staging = 0;
-		{	/* RECOMP_PROBE=t|p|o:<word>@<instr>: snapshot that register word after primary instruction <instr> (gfx_soft.c shows it as the fragment's colour; see README) */
+		{/* RECOMP_PROBE=t|p|o:<word>@<instr>: snapshot that register word after primary instruction <instr> (gfx_soft.c shows it as the fragment's colour; see README) */
 			static const char *pr = 0; static int pri = 0, pat = -1, pbank = 0, pnum = 0;
 			if (!pri) { pri = 1; pr = getenv("RECOMP_PROBE"); if (pr && strchr(pr, '@')) { pat = atoi(strchr(pr, '@') + 1); pbank = pr[0] | 0x20; pnum = atoi(pr + 2); } }   /* T/P/O (upper case): the vertex program's register, shown per triangle by its first vertex */
 			if (pat == pc) { const UWord *b = pbank == 't' ? cx->t->r : pbank == 'p' ? cx->t->pa : cx->t->o; cx->t->probe = b[pnum % 160].u; }
@@ -1660,7 +1667,7 @@ static void decode_program(UsseProgram *p, uint32_t prog_addr, uint32_t hash, ui
 	p->sec = decode_slice(sc, sn, 1, &p->supported);
 	p->prim_entry = usse_code_entry(p->prim, p->nprim); p->sec_entry = usse_code_entry(p->sec, p->nsec);
 	if (p->is_fragment) parse_fragment_layout(prog_addr, &p->fl); else parse_vertex_layout(prog_addr, &p->vl);
-	{	int n = RD16(prog_addr + H_PRIM_REGS);
+	{int n = RD16(prog_addr + H_PRIM_REGS);
 		if (!p->is_fragment) {
 			for (int i = 0; i < p->vl.nattrs; i++) { const UsseAttrSlot *a = &p->vl.attrs[i]; int e = a->reg + (a->words ? a->words : 4) * (a->array_size > 0 ? a->array_size : 1); if (e > n) n = e; }
 			if (p->vl.index_reg >= 0 && p->vl.index_reg + 1 > n) n = p->vl.index_reg + 1;
