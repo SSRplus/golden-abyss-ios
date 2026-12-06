@@ -1,0 +1,68 @@
+GOD EATER 2 RAGE BURST (PCSE00789, US) - สิ่งที่แก้จนเกมรันได้ไม่เด้ง (ไม่รวมเรื่องกราฟิก)
+====================================================================================
+
+1. packs/PCSE00789/pack.toml
+   - FUNCTION_SEEDS: ฟังก์ชันที่ analyzer มองไม่เห็น เกมเรียกผ่าน pointer แล้วเด้งว่า
+     "call to 0x....: neither recompiled code nor an import" ต้อง seed เอง (address เป็นเลขคู่, bit Thumb อยู่ใน ":thumb")
+       0xc50002f6 0xc500031a 0xc500033e 0xc5000362  -> ฟังก์ชันเล็กๆ ใน libmd5.suprx (เว้นกัน 0x24)
+       0xc40002f6 0xc400031a 0xc400033e 0xc4000362  -> ชุดเดียวกัน เมื่อ libmd5 ถูกโหลดที่ 0xc4000000
+       0x8108e130                                   -> เพิ่มจาก missed_functions.txt
+       0x8103ed52                                   -> ezInfoWin ให้ case ของ switch รวมเป็นฟังก์ชันเดียว
+     ถ้ายังเด้งด้วย "call to ..." ให้เอา address จาก missed_functions.txt มาเติมที่นี่
+   - LOAD_MODULES = "bin/*.self modules_psvita/*.suprx"
+     เกมเรียก sceKernelLoadStartModule("app0:/modules_psvita/libdeflt.suprx") ตอนเริ่ม ถ้าโหลดไม่ได้จะวนลูปจอดำ
+   - MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libsceavplayer libSceJson libpgf libscemp4"
+     libscemp4 = ตัวแกะ MP4 ของเฟิร์มแวร์ ที่วิดีโอใช้
+   - ไม่มี IHOOKS (ของ PCSB00875 เป็น address ของ eboot คนละตัว ใช้ไม่ได้กับ US)
+   - sha256 eboot.bin.elf v1.00 = a324fa69eb2d0bb408bada95347be643922772a7ec9a9122f4dac08a746aa070
+
+2. recompiler/analyze.py
+   a) switch แบบ tbh/tbb: ตอนย้อนหาค่าที่ใช้ switch ไม่รู้จัก subw/addw (เช่น "subw r0, r4, #n")
+      จึงอ่านตารางเกินขอบเข้าไปในขยะ แล้วทิ้งทั้งฟังก์ชัน (god_g999_Base 0xb5005738)
+      แก้: เพิ่ม "subw" กับ "addw" ในรายการ sub/add
+   b) discover(): seed ที่การรันจริงสังเกตเห็นว่าถูกเรียก (strong) ห้ามถูกทิ้งเป็น weak pointer
+      แก้: เติม "a not in strong" ในสองเงื่อนไข (looks_like_code และ an.clean)
+
+3. runtime/core/main.c - patch_import_stubs (ระบบเซฟ / Continue)
+   ตัว stub ของ import ในโมดูลต้องเขียนเป็น movw / movt / bx เหมือนตัวโหลดของเครื่องจริง
+   ของเดิมทำให้ save task เทียบค่า Proc ผิด -> กด Continue (Single/Multi/Online) แล้วเกมเด้ง
+   แก้แล้ว: Continue และการสร้างตัวละครจบได้โดยไม่เด้ง
+
+4. NP / TitleId
+   sceNpInit/Term และการเทียบ NpId แบบ offline ให้ตอบถูก (SetNpTitleId, GetProcessTitleId ฯลฯ)
+   ถ้าตอบผิด เกมจะค้างที่เมนูออนไลน์/เซฟ
+
+5. ระบบพิมพ์ชื่อ (sceIme)
+   sceImeOpen / sceImeUpdate / sceImeClose + stub ของ sceImeSetCaret / SetText / SetPreeditGeometry
+   events: OPEN, UPDATE_TEXT, PRESS_ENTER, PRESS_CLOSE
+   offset ของ SceImeParam: type +0x14, option +0x18, arg +0x20, handler +0x24,
+   initialText +0x2c, maxTextLength +0x30, inputTextBuffer +0x34, enterLabel +0x38
+   (nativ-SP มีของตัวเองอยู่แล้ว ให้ใช้ของ nativ-SP เป็นหลัก)
+
+6. เสียง / วิดีโอ
+   - เสียง AAC ผ่าน libnativ_rawdec (RECOMP_RAWDEC) + FFmpeg ที่เปิดเฉพาะ h264/aac/mp3
+   - วิดีโอใช้ libscemp4 (MODULES) + decoder H.264 ของ FFmpeg
+   - สถานะ: เสียงดี แต่วิดีโอ/คัทซีนยังเป็นจอดำในเวอร์ชัน golden-abyss-ios (ยังไม่แก้)
+
+
+หมายเหตุ: ข้อ 1-4 ผ่านการทดสอบบนเครื่องจริงใน golden-abyss-ios (ผู้ใช้ส่ง log มายืนยัน)
+ใน repo นี้ยังไม่ได้ build/ทดสอบหลังรวมโค้ด
+
+---- branch ge2rb-full (2026-12-05) ----
+- seed 0x8104188c: เซฟเอง (Save) และจบคัตซีนฝึกสอนเด้งที่ missed function ตัวเดียวกัน (lr 0x8101c6dd)
+- NGS: sceNgsVoiceDefGetSimpleAtrac9Voice / sceNgsVoicePatchSetVolume / sceNgsSystemLock / Unlock (เพลง .nus3bank, .at9)
+- gfx: target F32F32 ที่ถูกอ่านเป็น texture F32F32 ผ่าน GPU view (เดิมดึง 960x544 ลง guest memory ทุกเฟรม ~45 ms บน A11)
+       ปิดได้ด้วย RECOMP_GPU_NO_F32_VIEW=1
+- gfx: F16 แบบ lean (PackHalf2x16) ปิดบน iOS (nativ-SP ตรวจแล้วเฉพาะ Apple silicon ไม่ใช่ A11)
+       เปิดได้ด้วย RECOMP_GPU_F16_LEAN=1
+- pack: RUN_ENV เพิ่ม RECOMP_GFX_COVERAGE=gfx_coverage.json เพื่อเก็บข้อมูล format ที่ยังไม่รองรับ
+
+[ge2rb-full, 2026-12-05]
+- เสียง: patch routing ใช้ช่องที่ลบแล้วซ้ำ + PatchSetVolume อ่าน float จาก s0 -> เสียงกลับมาปกติ (ผู้ใช้ยืนยัน)
+- ภาพสีฟ้าทั้งฉาก: ต้นเหตุคือปิด lean-F16 บน iOS (build 5ea2613 ปิด view แล้วก็ยังฟ้า) -> เปิด lean-F16 บน iOS กลับ (RECOMP_GPU_F16_LEAN=0 เพื่อปิด) และเปิด F32F32 view เป็นค่าเริ่มต้น (RECOMP_GPU_NO_F32_VIEW=1 เพื่อปิด)
+
+- แก้คืน: กราฟิกกลับเป็นแบบ 2ade4bb (lean-F16 เปิดบน iOS, F32F32 view ปิดเป็นค่าเริ่มต้น) เพราะผู้ใช้ยืนยันว่าแบบนั้นภาพถูกต้อง เหลือเพียงหย่อมสีสดบางจุด; ที่ผมเปลี่ยนใน ge2rb-full ทำให้ฟ้า
+
+- สรุปหลักฐาน: ee4a4c6 (view เปิด, lean ปิด) = 30 FPS แต่ฟ้า; 5ea2613 (view ปิด, lean ปิด) = ช้าและฟ้า -> ฟ้ามาจาก lean ปิด ไม่ใช่ view; ความลื่นมาจาก view. ชุดที่ควรลอง: view เปิด + lean เปิด
+
+- วินิจฉัยความช้าฉากต่อสู้: เปิด RECOMP_GPU_FENCE_STATS=1 ใน pack (log จะมีบรรทัด "gpu fence" บอกเวลาที่ GPU ใช้จริงต่อเฟรม)
