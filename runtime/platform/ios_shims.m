@@ -10,6 +10,7 @@
  */
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <Metal/Metal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <limits.h>
@@ -78,4 +79,14 @@ void ios_safe_insets(float *top, float *bottom, float *left, float *right)
         *left = (float)e.left;
         *right = (float)e.right;
     }
+}
+
+/* gfx_gpu.c's sampler: filtering a 32-bit-float texture is optional in Metal and absent on the
+ * A-class GPUs (MTLGPUFamilyApple1-5 report supports32BitFloatFiltering == NO). SDL would hand the
+ * draw a linear sampler over an R32G32/B32 texture anyway and the samples come back garbage -- the
+ * flickering, smeared look. Report the real capability so the GPU code falls back to nearest there. */
+int nativ_ios_float32_filtering(void)
+{
+    /* SDL's Metal backend uses the system's default device on iOS. */
+    return MTLCreateSystemDefaultDevice().supports32BitFloatFiltering;
 }
